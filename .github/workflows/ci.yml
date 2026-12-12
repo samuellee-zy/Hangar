@@ -29,7 +29,7 @@ jobs:
       # job runs with the repo checked out. Dependabot keeps the pins current (dependabot.yml).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           # From .nvmrc, so CI and `nvm use` can't name different versions. 24 is the active LTS;
           # `engines` in package.json is the floor below which the toolchain stops working.
