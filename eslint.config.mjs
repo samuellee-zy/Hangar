@@ -18,7 +18,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
  */
 export default tseslint.config(
   // coverage/ is `npm run test:coverage`'s report, generated like out/.
-  { ignores: ['out/**', 'dist/**', 'node_modules/**', 'spikes/**', 'out-check/**', 'coverage/**'] },
+  { ignores: ['hangar/**', 'native/.build/**', 'native/target/**', 'out/**', 'dist/**', 'node_modules/**', 'spikes/**', 'out-check/**', 'coverage/**'] },
   {
     files: ['src/**/*.{ts,tsx}'],
     languageOptions: {

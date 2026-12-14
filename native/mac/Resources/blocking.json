@@ -1,0 +1,6 @@
+[
+  {"trigger":{"url-filter":"^https?://([^/]+\\.)?doubleclick\\.net/"},"action":{"type":"block"}},
+  {"trigger":{"url-filter":"^https?://([^/]+\\.)?googlesyndication\\.com/"},"action":{"type":"block"}},
+  {"trigger":{"url-filter":"^https?://([^/]+\\.)?google-analytics\\.com/"},"action":{"type":"block"}},
+  {"trigger":{"url-filter":"^https?://([^/]+\\.)?facebook\\.com/tr/","load-type":["third-party"]},"action":{"type":"block"}}
+]

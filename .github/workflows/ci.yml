@@ -21,8 +21,8 @@ jobs:
     # macos-latest, not ubuntu. Hangar is a macOS app, and the E2E suite launches a real Electron
     # binary — on Linux that needs a virtual display and would be testing a platform nobody runs.
     # Free for public repos, so the 10x macOS minute multiplier doesn't apply.
-    runs-on: macos-latest
-    timeout-minutes: 30
+    runs-on: macos-26
+    timeout-minutes: 55
 
     steps:
       # Actions are pinned to a commit, not a tag: a tag can be moved to point at anything, and this
@@ -57,19 +57,21 @@ jobs:
       # on advisories in vitest, electron-builder and postcss that never reach the app.
       - run: npm audit --omit=dev --audit-level=high
 
-      # typecheck (app + tests), the vitest unit suite, and the dependency-cruiser boundary rules
-      # between core/, main/ and shared/. None of this needs the Electron binary.
+      - name: Build and test the native Apple Silicon application
+        run: |
+          npm run icon
+          native/bootstrap.sh
+          native/check.sh
+
       - run: npm run check
 
-      # Builds into out/ first — the Playwright harness launches out/main/index.js directly, so
-      # without the build it would fail on a missing file rather than on anything real.
-      #
-      # These cover what unit tests structurally cannot see: an uncalled function, a timer that
-      # never fires, and shutdown. The worst bug this project has shipped lived in exactly that
-      # gap and passed every unit test.
-      - run: npm run test:e2e
+      - name: Unit tests
+        run: npm run typecheck:tests && npm test -- --run
 
-      # The build the e2e step just made. See the script for the budget and why it exists.
+      - run: npm run build
+      - name: Electron end-to-end tests
+        run: npx --no-install playwright test
+
       - run: node scripts/check-bundle-size.mjs
 
       # Everything gated on `app.isPackaged` — icons served from `process.resourcesPath`, the launch

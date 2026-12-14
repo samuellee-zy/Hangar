@@ -1,0 +1,163 @@
+<!doctype html><meta charset="utf-8"><title>Hangar workflow fixture</title>
+<style>.armed {position:fixed;inset:0;z-index:2;display:block}</style>
+<a id="link" href="#">Open</a><button id="action">Start</button><textarea id="draft"></textarea>
+<script>
+const path = location.pathname;
+const drive = /^\/fixture\/drive-[AB]$/.test(path);
+if (drive) document.cookie = 'fixtureStore=' + path.slice(-1) + '; Domain=google.com; Secure; Path=/';
+if (path === '/client/T1/C1' && !document.cookie.includes('fixtureSlack=one'))
+  document.cookie = 'fixtureSlack=one; Secure; Path=/; Max-Age=86400';
+if (path === '/fixture/teams' || path === '/fixture/teams-B') {
+  document.cookie = 'fixtureTeams=' + (path.endsWith('-B') ? 'B' : 'A') + '; Secure; Path=/';
+}
+const leave = '<button data-qa="huddle_toolbar__leave_button">Leave</button>';
+const report = (event, ok = true) => fetch('/fixture/event/' + event + '/' + Number(ok));
+async function capture(target, label, constraints) {
+  try {
+    const stream = await target.navigator.mediaDevices.getUserMedia(constraints);
+    const tracks = stream.getTracks();
+    const ok = tracks.length === Object.values(constraints).filter(Boolean).length &&
+      Object.keys(constraints).every(kind => tracks.some(t => t.kind === kind && t.readyState === 'live'));
+    tracks.forEach(track => track.stop());
+    await report('live-' + label, ok);
+  } catch (error) {
+    await report(error.name + '-' + label);
+  }
+}
+const finalForm = '/forms/d/e/FIXTURE/viewform?entry.1=a%2Bb#part';
+const sharedDoc = 'https://docs.google.com/document/d/HANGAR-TEST/edit?resourcekey=a%2Bb#bookmark';
+const sharedOffice = 'https://test.sharepoint.com/:w:/r/sites/work/Shared%20Documents/test.docx?e=a%2Bb#part';
+if (path === '/fixture/gmail') {
+  const chat = document.createElement('iframe');
+  chat.src = 'https://chat.google.com/fixture/chat';
+  chat.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:4';
+  document.body.append(chat);
+}
+const callLink = 'https://app.slack.com/huddle/T1/C1';
+const teamsLink = 'https://teams.microsoft.com/meet/123?p=a%2Bb#part';
+let popup;
+if (path.startsWith('/forms/')) {
+  report('form-' + (document.cookie.includes('fixtureStore=B') ? 'B' : 'A'),
+    location.pathname + location.search + location.hash === finalForm && /fixtureStore=[AB]/.test(document.cookie));
+} else if (location.hostname === 'accounts.google.com') {
+  document.body.innerHTML = '<h1>Fixture sign-in and access request</h1>';
+  report('access-prompt');
+} else if (path.startsWith('/huddle/')) {
+  document.title = 'Fixture Huddle';
+  document.body.insertAdjacentHTML('beforeend', leave);
+  report('joined', document.cookie.includes('fixtureSlack=one'));
+} else if (path.startsWith('/document/') || path.startsWith('/spreadsheets/')) {
+  report(path.startsWith('/document/') ? 'doc' : 'sheet');
+} else if (path.startsWith('/meet/')) {
+  document.title = 'Fixture Teams Call';
+  document.body.insertAdjacentHTML('beforeend', '<button id="hangup-button">Leave</button>');
+  report('teams-invite-' + (document.cookie.includes('fixtureTeams=B') ? 'B' : 'A'),
+    location.href === teamsLink && /fixtureTeams=[AB]/.test(document.cookie));
+  addEventListener('focus', () => report('invite-focus'));
+}
+const page = path.startsWith('/fixture/') ? path.split('/').at(-1) :
+    path.startsWith('/client/') ? 'slack' : path.startsWith('/huddle/') ? 'call' : null;
+if (page) {
+  window.addEventListener('error', () => report('fixture-error'));
+  draft.value = 'fixture draft';
+  const instance = crypto.randomUUID();
+  report('ready-' + page);
+  addEventListener('pageshow', () => report('shown-' + page));
+  addEventListener('popstate', () => report('back-' + page, !location.hash));
+  setInterval(async () => {
+    const {command, serial} = await (await fetch('/fixture/next/' + page)).json();
+    if (!command || window.lastCommand === serial) return;
+    window.lastCommand = serial;
+    if (command === 'join-with-mic') {
+      document.body.insertAdjacentHTML('beforeend', leave);
+      await Promise.all([0, 1].map(i => capture(window, page + '-' + serial + '-' + i, {audio:true})));
+      document.querySelector('[data-qa="huddle_toolbar__leave_button"]').remove();
+      return;
+    }
+    if (['mic', 'mic-camera', 'popup-mic'].includes(command)) {
+      const target = command === 'popup-mic' ? popup : window;
+      const constraints = command === 'mic-camera' ? {audio:true, video:true} : {audio:true};
+      await capture(target, page + '-' + serial + '-0', constraints);
+      return;
+    }
+    if (command === 'cookie') { report('cookie-' + serial, document.cookie.includes('fixtureSlack=one')); return }
+    if (command === 'navigate-popup') { popup.location.href = '/fixture/moved'; return }
+    if (command === 'focus') { report('call-focused', document.hasFocus()); return }
+    if (command === 'ring') { window.ringing = true; report('ringing-' + page); return }
+    if (command === 'edit-now') { draft.value = 'fixture draft'; report('edited-' + page); return }
+    if (command === 'idle') { draft.value = draft.defaultValue; report('idle-' + page); return }
+    if (command === 'close-popup') {
+      popup?.close();
+      const timer = setInterval(() => { if (!popup || popup.closed) { clearInterval(timer); report('closed') } }, 30);
+      return;
+    }
+    if (command === 'inspect') { report('draft', draft.value === 'fixture draft' && instance === window.firstInstance); return }
+    window.firstInstance ??= instance;
+    const urls = {modified:'/fixture/internal',middle:'/fixture/internal',redirect:'/fixture/redirect',
+      drive:'https://drive.google.com/drive/folders/abc?key=x%2By#part',
+      outside:'https://example.org/path?entry=a%2Bb#part', sameTab:'/fixture/another',
+      signin:'https://accounts.google.com/fixture-sign-in', chatdoc:sharedDoc, chatnew:sharedDoc, office:sharedOffice,
+      card:'https://teams.microsoft.com/l/file/HANGAR-TEST?objectUrl=' + encodeURIComponent(sharedOffice),
+      form:'https://docs.google.com' + finalForm, short:'https://forms.gle/FIXTURE',
+      invite:teamsLink, newinvite:teamsLink, next:'/fixture/history',
+      newform:'https://docs.google.com' + finalForm, access:'https://forms.gle/ACCESS', direct:callLink,
+      doc:'https://docs.google.com/document/d/FIXTURE',sheet:'https://docs.google.com/spreadsheets/d/FIXTURE'};
+    if (urls[command]) {
+      link.href = urls[command]; link.target = ['newform','newinvite','chatnew','office','sameTab','signin'].includes(command) ? '_blank' : '_self'; link.focus();
+    } else {
+      action.focus();
+      action.onclick = () => {
+        report('pressed-' + command);
+        if (command.startsWith('delayed-')) {
+          const child = window.open('', '_blank');
+          if (child) {
+            setTimeout(() => { child.location.href = command === 'delayed-file' ? sharedDoc :
+              command === 'delayed-drive' ? urls.drive : urls.outside }, 150);
+            const closed = setInterval(() => {
+              if (child.closed) { clearInterval(closed); report('file-window-closed') }
+            }, 80);
+          }
+          return;
+        }
+        if (command === 'share') {
+          navigator.mediaDevices.getDisplayMedia({video:true}).then(stream => {
+            stream.getTracks().forEach(t => t.stop());
+            report('shared');
+          }).catch(e => report('share-' + e.name));
+          return;
+        }
+        if (command === 'history') { history.pushState({}, '', '#older'); report('pushed-' + page); return; }
+        if (command === 'reminders') {
+          for (const msg of ['Meeting is starting at 12:00.', 'Meeting is starting at 14:30 in See attached Google Meet link.',
+                             'Meeting is starting at 2:30 PM in Room 2.', 'Meeting is starting at 2 pm\nLocation: Room 2']) alert(msg);
+          report('reminders'); return;
+        }
+        if (command === 'inline' || command === 'answer') {
+          if (command === 'answer' && !window.ringing) return;
+          window.ringing = false;
+          const marker = page === 'meet' ? '<button jsname="CQylAd">Leave</button>' :
+              page === 'teams' ? '<button id="hangup-button">Leave</button>' : leave;
+          document.body.insertAdjacentHTML('beforeend', marker);
+          report(command === 'answer' ? 'answered-' + page : page === 'slack' ? 'inline' : 'inline-' + page,
+                 page !== 'slack' || document.cookie.includes('fixtureSlack=one')); return;
+        }
+        if (command === 'popup' || command === 'popup-join') {
+          const w = window.open(command === 'popup' ? '' : callLink, 'fixture-huddle', 'width=520,height=420');
+          if (!w) { report(page === 'slack' ? 'refused' : 'refused-' + page); return }
+          popup = w;
+          if (command === 'popup') {
+            const controls = page === 'teams' ? '<button id="hangup-button">Leave</button>' : leave;
+            w.document.open(); w.document.write('<!doctype html><title>Fixture Huddle</title>' + controls); w.document.close();
+            report(page === 'slack' ? 'started' : 'started-' + page,
+                   w.opener === window && (page !== 'slack' || w.document.cookie.includes('fixtureSlack=one')) &&
+                   (page !== 'teams' || w.document.cookie.includes('fixtureTeams=A')));
+          } else report('opener', w.opener === window);
+        }
+      };
+    }
+    link.classList.toggle('armed', Boolean(urls[command]));
+    action.classList.toggle('armed', !urls[command]);
+    report('armed');
+  },80);
+}
+</script>

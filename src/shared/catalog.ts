@@ -194,10 +194,9 @@ const COMMS: CatalogEntry[] = [
   },
   {
     id: 'messenger', aliases: ['facebook'], icon: 'facebook-messenger', name: 'Messenger',
-    url: 'https://www.messenger.com/',
+    url: 'https://www.facebook.com/messages/',
     initials: 'Ms', color: '#0084FF', provider: 'facebook',
-    // facebook.com is the identity provider here, not a courtesy: messenger.com hands sign-in
-    // straight to it and comes back with the session.
+    // Existing Messenger links and Facebook's sign-in both belong in the same account.
     allowedHosts: ['messenger.com', 'www.messenger.com', 'facebook.com'],
     unread: { titlePattern: '^\\((\\d+)\\+?\\)' },
     // Unverified against the live page: the chat list's rows (links to /t/<thread>), unread ones
@@ -579,26 +578,22 @@ export const catalog: CatalogEntry[] = [
     },
     icon: 'gmail',
     name: 'Gmail',
-    // Bare host, NOT /mail/u/0/ — same trap as Calendar. With no session at user index 0, Google
-    // serves the gmail.com *marketing* page ("AI-powered email for everyone") instead of a sign-in
-    // page, so the service looks broken rather than logged out. The bare host routes correctly
-    // whether or not a session exists. Applies to every Google property with a /u/<n>/ path.
+    // The native host resolves this product homepage to Google's account-aware entry URL.
     url: 'https://mail.google.com/',
     initials: 'Gm',
     color: '#EA4335',
-    allowedHosts: ['mail.google.com', 'contacts.google.com', ...GOOGLE_AUTH],
+    allowedHosts: ['mail.google.com', 'chat.google.com', 'contacts.google.com', ...GOOGLE_AUTH],
     provider: 'google',
   },
   {
     id: 'gcal',
     icon: 'google-calendar',
     name: 'Calendar',
-    // NOT /calendar/u/0/r — with no session at user index 0 Google redirects to its marketing
-    // page, which looks exactly like a login failure. Phase 0 lost an hour to this.
     url: 'https://calendar.google.com/',
     initials: 'Ca',
     color: '#4285F4',
-    allowedHosts: ['calendar.google.com', ...GOOGLE_AUTH],
+    // Signed-out desktop sessions can visit Google's Calendar landing page before sign-in.
+    allowedHosts: ['calendar.google.com', 'workspace.google.com', ...GOOGLE_AUTH],
     provider: 'google',
   },
   {
