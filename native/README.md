@@ -1,0 +1,142 @@
+# Hangar for macOS
+
+The native app targets Apple Silicon and macOS 26 or later. It uses AppKit and SwiftUI, a Rust workspace core and Chromium. See the [release decision map](../docs/native/release-readiness.md) for current evidence and outstanding checks. No public binary or cask has been approved.
+
+## Build and verify
+
+Use an Apple Silicon Mac, the macOS 26 SDK with Xcode command-line tools, rustup, Python 3 and Node 24. Run these commands from the repository root.
+
+```sh
+npm ci
+npm run icon
+native/bootstrap.sh
+native/check.sh
+```
+
+Bootstrap fetches the locked Rust dependencies, checks the Go 1.27.4 archive and verifies the WhatsApp modules. Rust uses the version in `native/rust-toolchain.toml`. The build downloads and verifies the specified CEF archive on first use. Allow network access for dependencies and run the window tests in a logged-in desktop session. CI uses the [macOS 26 arm64 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+`native/check.sh` builds an optimized ad hoc candidate under `native/.build/check`, tests Rust, the packaged draft reader, WhatsApp and Web Push, launches the app with loopback pages, and exercises window and account behavior with the production host linked to an event driver. The driver intercepts browser handoffs only within the disposable test process.
+
+To build the app alone, use `native/build.sh --candidate`. By default this writes `native/.build/Hangar.app` and `native/.build/hangar-install`. Set `HANGAR_NATIVE_APP_DIR` to choose a separate output directory. This setting changes the build location only. GUI candidates use the same bundle ID and profile as the installed native version. Use a separate macOS test account for manual trials.
+
+## Accounts and links
+
+Import a copy of an Electron configuration in **Settings → Workspaces**. The native profile has separate website data, so check the service and account label when signing in. Configure message access in **Settings → Connections**. For Gmail, enable the Gmail API and create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Enter its ID and secret and approve read access for that account. Hangar uses Keychain to retain the supplied credentials. Reconnect the affected account if authorization is revoked. For push, copy the project ID, app ID, API key and messaging sender ID from the [Firebase web app configuration](https://firebase.google.com/docs/web/learn-more) into **Settings → Notifications → Firebase project** and save. Check the status there and allow notifications in macOS.
+
+Files, Google Forms, new tabs and external websites go to the default browser. macOS and [browser settings](https://support.apple.com/guide/safari/tabs-ibrw1045/mac) control where the link appears. Direct links to another supported app in the same provider can use **Route links to configured services**. Hangar prefers a matching login and asks when there are multiple possible accounts. Sign-in, calls and explicit pop-outs retain the connection’s own browser store.
+
+## Switch by app and account
+
+Press **⌘K**, type an app and account in either order (for example, **work Gmail**), then press Return. The switcher searches every workspace and shows the destination workspace beside each connection. Open it with an empty query for recent connections, use the arrow keys to choose, or press Escape to return to the previous focus.
+
+On a fresh profile, click **Add connection…**, select Gmail and name the account. After you add it, the form offers Calendar. Choose the named login to share the same Google session or **Use a new account** for a separate login. The sidebar’s **Add connection** button opens the same form later. The [redesign decision map](../docs/native/wayfinder.md) tracks the candidate and its outstanding trials.
+
+## Muse
+
+Choose **Muse** at the top right of the window or **Toggle Muse** in the command palette. The first open creates a local Chromium store for your personal Meta account. Muse stays available across connections and workspaces. Drag its left divider to resize it, or adjust the divider with VoiceOver. On a narrow window it overlays the workspace. Hiding the panel preserves its draft and lets replies arrive in the background.
+
+The live compatibility check on 8 December 2026 opened the existing conversation at `https://muse.ai/` and received a reply after a Hangar relaunch. Sign-in used `auth.muse.ai`, `auth.meta.com`, `www.facebook.com` and `www.instagram.com`. The main chat used the root address. The panel remembers direct chat paths locally and starts collapsed after relaunch. To repeat the signed-app fixture, run `python3 -B native/acceptance/muse.py` after building the release and the acceptance input helpers.
+
+## Local upgrades and recovery
+
+`native/build.sh --release` uses the local **Hangar Local** certificate by default. A locally signed build is for testing on a Mac that trusts that certificate. The installer checks the signatures and the recorded bundle hashes. Keep the app and installer from one build together. The generated app includes the required runtime and helper, so end users need no language toolchain.
+
+Save drafts and quit Hangar before changing an installation. The following verbs take the app path from the matching new build, except for rollback. They apply to installations managed by `hangar-install`. Keep the records in `~/Library/Application Support/Hangar Cutover`.
+
+| Command after `native/.build/hangar-install` | When to use it |
+| --- | --- |
+| `rehearse-native /Applications/Hangar.app native/.build/Hangar.app` | Exercise a same-signer update and rollback on disposable copies. Profile sentinels and simulated login ownership cannot verify Keychain access. |
+| `install native/.build/Hangar.app` | Replace the installed Electron bundle and preserve a rollback copy. Add `--login` or `--mailto` only to opt in. |
+| `update native/.build/Hangar.app` | Update a managed native installation with the same signing certificate. |
+| `migrate /path/to/Hangar.app` | First move from a locally signed installation to an accepted, stapled Developer ID build. Use the new distribution’s installer for this step. |
+| `rollback-native` | Restore the last preserved native bundle. The current profile stays in place. |
+| `rollback` | Return to the original Electron bundle and its recorded handlers and login state. |
+
+A clean installation will use the signed app from the final archive or the cask. Keep the existing local installation out of a Homebrew upgrade until the separate migration trial passes. Do not overwrite a managed install in Finder.
+
+## Public distribution
+
+Set the version and increasing build number in `native/mac/Info.plist`. For the authorized release, configure `HANGAR_SIGN_IDENTITY` with the full Developer ID Application identity and `HANGAR_NOTARY_PROFILE` with a notarytool Keychain profile. Run `native/distribute.sh` after the prerequisites and checks above. It signs the app, nested components and installer with hardened runtime and secure timestamps, submits the archive to Apple, checks acceptance, staples the app and runs Gatekeeper assessment. See [Apple’s requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and [notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+Only after those checks does the script assemble the final arm64 zip, SHA-256 file and versioned cask under `native/.build/distribution/<version>`. The cask uses the exact archive digest and a GitHub release URL. Check its contents, download integrity, quarantine behavior and installation on a clean Mac using the [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook). The script does not publish files or change a tap.
+
+## Workspace controls and release checks
+
+The [routing history](../docs/native/workflow-routing.md) documents earlier tests. The [current acceptance rules](../docs/native/release-readiness.md) supersede the earlier Forms and document behavior.
+
+The sidebar icon beside the window controls expands the service labels and gives the page the remaining space. The page and sidebar resize together within the same window. Hangar remembers the setting across restarts and follows the Mac’s Reduce Motion preference. The workspace picker appears when there are multiple workspaces.
+
+To see two connections together, open the current page’s **…** menu and choose **Open in Split View…**. Select a connection and a direction, then press Return to place it in the highlighted area. You can also use **View → Open in Split View…** or press **⌘\**. At four panes you can still move an open connection. Escape cancels.
+
+Each split header has a **×** that closes that pane and a maximise button. **Show All Panes** restores a temporarily maximised view. **More → Keep Only This Pane** closes its siblings together. Choose **Restore Previous Layout** or press **⇧⌘T** to bring them back with their original dividers and focus. After a layout edit, ⇧⌘T reopens eligible panes individually. **⌘W** closes the focused pane, or closes the window when one pane remains. At narrow widths, Split and Maximise move into More. Select **Settings → Appearance → Always show detailed pane headers** to include the header in a single pane.
+
+Use the **Back** arrow above a page to step through that connection’s browser history. A single or maximised pane with its header hidden puts Back in the window toolbar. Narrow headers also offer **More → Back**. The arrow is disabled at the first page and after the connection goes to sleep.
+
+Drag a service to either side of a rail item to place it there. The middle of a folder files the service. Holding a drag near the end of an overflowing rail scrolls it. A focused item supports Option–arrow and the corresponding VoiceOver move actions.
+
+Drop on the outer quarter of a page to split it in that direction. The center swaps two open services or replaces the target with a closed service. Drag the new divider to resize the split. Workspaces retain their custom dividers after relaunch.
+
+Run the signed workspace fixture from the repository root after building the release. It opens temporary workspaces with loopback pages and exits each app after sampling. The optional comparison uses the packaged Electron app from the same working tree.
+
+```sh
+native/acceptance/build-contract.sh
+python3 native/acceptance/workspace.py --output native/.build/native-ui-results.json
+python3 native/acceptance/workspace.py --compare dist/mac-arm64/Hangar.app --rounds 3 --output native/.build/performance-final.json
+```
+
+The placement fixture posts mouse events to a disposable native window with live Chromium pages. It saves window-only recordings under `native/.build/placement-recordings` and runs again with Reduce Motion enabled inside the fixture process.
+
+```sh
+export HANGAR_NATIVE_APP_DIR="$PWD/native/.build/placement"
+native/build.sh --candidate
+native/acceptance/build-contract.sh
+native/acceptance/build-placement-contract.sh
+xcrun swiftc -O -module-cache-path native/.build/module-cache native/acceptance/WorkflowInput.swift -o native/.build/workflow-input
+python3 -B native/acceptance/muse.py
+python3 native/acceptance/placement.py
+python3 native/acceptance/pane_controls.py
+```
+
+For a keyboard, accessibility and document check without ScreenCaptureKit, run `python3 -B native/acceptance/pane_controls.py --no-capture`. The driver checks live zoom and scroll values after pop-out commands. The visual review and drag recordings still require a desktop that supports window capture.
+
+## Developer comparison builds
+
+These Apple Silicon bundles run on macOS 26 or later. The WebKit and Chromium builds have separate bundle IDs, website stores, workspace files and control sockets. Each starts with Gmail, Calendar, Messenger, Slack, WhatsApp and a second Gmail connection. Gmail and Calendar labelled Google account 1 share a login. Google account 2 has its own login.
+
+## Build and open
+
+Use Node 24 or later and Rust 1.91.1. Run from the repository root. The build script selects a full Xcode installation in /Applications when available and honours an explicit DEVELOPER_DIR. The Mac command-line SDK can build the private panes. This workspace also has an isolated pinned toolchain in native/.build/toolchain that the script discovers automatically.
+
+```sh
+native/build.sh
+open "native/.build/Hangar Native Lab.app"
+```
+
+The optional Chromium comparison downloads the pinned Apple Silicon distribution into the ignored build directory. The script verifies the archive digest, compiles the distribution's C++ wrapper, bundles the framework and helpers, and verifies the ad-hoc signature. It uses the project's installed JavaScript dependencies to bundle the same Ghostery filter engine used by Electron. Quit the target bundle before rebuilding it, or set HANGAR_NATIVE_APP_DIR to another output directory.
+
+```sh
+native/build.sh --chromium
+open "native/.build/Hangar Chromium Lab.app"
+```
+
+Both builds use the shared service catalog and generated UniFFI bindings. The browser integration stays in the Mac host. Each account maps to one persistent WebKit store UUID or Chromium request-context directory. Connector tokens belong to the host Keychain. Rails, account labels and the command palette come from the same SwiftUI window.
+
+## Use a copy of an Electron workspace
+
+Choose **Lab tools → Import workspace copy** and select Electron’s config.json. This replaces the private lab’s workspace. The importer reads a copy, retains account and service IDs, preserves saved pane arrangements, and copies chosen PNG icons from the adjacent icons/chosen directory. The native profile assigns store UUIDs once and reuses them on repeat imports. Sign into the new stores through the provider. The feasibility pane displays the focused service from the imported arrangement.
+
+The default profile locations are ~/Library/Application Support/Hangar Native Lab and ~/Library/Application Support/Hangar Chromium Lab. A profile lock protects the atomic workspace write. The local control.sock accepts the existing newline-delimited state and command envelopes for focus-service, set-workspace, show-window, reload-service and open-palette. Full automation compatibility is a later parity gate. The existing Electron app keeps its registered hangar URL scheme.
+
+## Inspect the live pane
+
+- The page header names the connection and account. **Page actions** includes Back, Forward, reload, zoom, find, playback mute, pop-out and sleep. A pop-out has a per-window **Keep on Top** toolbar button.
+- **Lab tools → Import blocking rules** takes WebKit JSON in the WebKit lab and an Adblock Plus text list in the latest Chromium build. The Chromium adapter uses network filters and static cosmetic CSS from Ghostery. Dynamic DOM filtering, scriptlets and redirects remain outside this comparison. The default contains four network rules. Set HANGAR_CEF_FILTERS to a text list when packaging a Chromium build to include that list as its default.
+- In the signed release, Slack can start or join a huddle from the conversation and populate its own popup. Direct huddle links use an account-bound Chrome-style window. For screen sharing from an embedded conversation, choose **Page actions → Open call window** before starting and select a screen or window in Chromium’s picker. An ordinary outside link opens the default browser. A link’s context menu also has **Open Link in Default Browser**.
+- Use Teams’ own chat controls to start or answer calls while the connection is awake. To present from a chat call, choose **Page actions → Open call window** before dialing. A Teams invite clicked in Outlook, Calendar, or another Hangar page opens the call window directly. Hangar uses the matching Teams account, offers a choice when several accounts fit, and opens the default browser when the workspace has no Teams connection. **Return to call** brings the call back after you switch pages. Live participant verification is tracked in the [workflow record](../docs/native/workflow-routing.md).
+- **Lab tools → Connector sign-in** opens a separate read-only authorization flow for the selected Gmail or Slack connection. Slack uses its registered callback with ASWebAuthenticationSession. Google uses a desktop registration and an ephemeral IPv4 loopback listener. **Verify read access** performs a bounded read through the Rust v1 grant, deadline, cancellation and generation checks. The lab requests a fresh sign-in when the provider expires its token.
+- **Enable sleeping mail notifications** establishes a baseline for the selected Gmail connector. Put that connection to sleep, keep the app running, and receive a new unread thread. The lab checks once a minute and posts a native notification for newly seen unread threads.
+- Run `node native/scripts/pane-status.mjs` for WebKit or add `--chromium` for the Chromium lab. The Chromium diagnostic includes the committed hostname, child window count, media request count and successful handoffs to macOS. These counts do not establish audio, video or screen delivery.
+
+**Lab tools → Annotated layouts** opens the three SwiftUI studies. The standalone copies are the [laptop layout](../docs/native/laptop.pdf), [four-pane layout](../docs/native/four-pane.pdf) and [narrow Chats layout](../docs/native/narrow-chats.pdf). The signed executable can regenerate them using `--export-layouts docs/native`.
+
+The [feasibility record](../docs/native/feasibility.md) tracks the engine decision and release gates.

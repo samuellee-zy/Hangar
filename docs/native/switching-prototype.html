@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Throwaway local task comparison. Open this file directly. No provider login or storage. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hangar workspace comparison</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#f5f3ee,#202022);--panel:light-dark(#fbfaf6,#29292b);--line:light-dark(#d1cdc3,#565656);--accent:light-dark(#536914,#baec47);--active:light-dark(#e3e8d5,#363d27);font:15px system-ui}*{box-sizing:border-box}body{margin:0;background:var(--paper);height:100dvh;display:flex;flex-direction:column}button,input,select,textarea{font:inherit}button,select{cursor:pointer}button{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:6px 10px;color:inherit}button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}header,footer{display:flex;align-items:center;gap:12px;padding:10px 16px;flex-wrap:wrap}header{border-bottom:1px solid var(--line)}header button{margin-left:auto}main{display:flex;flex:1;min-height:0}aside{width:185px;padding:12px;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line)}aside button,dialog section button{display:flex;align-items:center;gap:10px;text-align:left;border-color:transparent;background:transparent}button[aria-current=true],.highlight{background:var(--active)}img{width:22px;height:22px}label,small{display:block}small{opacity:.8}#panes{display:flex;flex:1;min-width:0;background:var(--panel)}article{flex:1;min-width:0;overflow:auto;padding:20px}article+article{border-left:1px solid var(--line)}h2{font-size:20px}textarea{display:block;margin-top:6px;width:100%;max-width:520px;min-height:112px;padding:12px}dialog{width:min(440px,94vw);border:1px solid var(--line);border-radius:12px;background:var(--paper)}dialog input{width:100%;padding:8px}dialog section{padding:8px 0}dialog section button{width:100%}footer{background:var(--paper);border-top:1px solid var(--line);font-size:13px}#trial{display:flex;align-items:center;gap:14px;min-height:48px;padding:8px 16px;margin:0;border-bottom:1px solid var(--line);background:var(--active)}#taskText{flex:1}#trial button[hidden]{display:none} article p{max-width:580px;border-bottom:1px solid var(--line);padding:9px 0;margin:0}article label{margin:16px 0 22px}details{margin-left:auto}#log{white-space:pre-line;font-variant-numeric:tabular-nums}body[data-v=C] aside{display:none}#arrangements[hidden]{display:none}@media(max-width:650px){aside{width:125px;padding:6px}article{padding:12px}header,footer{gap:6px}}
+</style>
+<header><strong>Hangar</strong><label>Workspace <select id="space"><option>Daily</option><option>Projects</option></select></label><select id="arrangements" aria-label="Saved arrangement" hidden><option>Single pane</option><option>Both Gmail accounts</option></select><button id="switcher">Switch connection ⌘K</button></header>
+<div id="trial"><strong id="taskText" role="status"></strong><button id="start">Start comparison</button></div><main><aside aria-label="Connections"></aside><div id="panes"></div></main>
+<footer><button id="prev" aria-label="Previous variant">←</button><strong id="variant"></strong><button id="next" aria-label="Next variant">→</button><details><summary>Trial results</summary><output id="log">No trials yet.</output></details></footer>
+<dialog aria-label="Switch connection"><input id="query" aria-label="Find a connection" placeholder="Find a connection" autocomplete="off"><section></section><button id="cancel">Cancel</button></dialog>
+<script>
+const $=s=>document.querySelector(s), dialog=$('dialog');
+const apps=[
+  {name:'Gmail',account:'Personal',space:'Daily',icon:'gmail'},
+  {name:'Gmail',account:'Work',space:'Daily',icon:'gmail'},
+  {name:'Calendar',account:'Work',space:'Projects',icon:'google-calendar'},
+  {name:'Slack',account:'Studio',space:'Projects',icon:'slack'}
+];
+const variants={A:'Current workspace',B:'Account sidebar',C:'Recent connections'};
+const tasks=[1,2,0], records=[];
+let v, current, recent, step, since, errors, wrongAccount, pick, rows, paired, origin, last;
+const icons={"gmail": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbDpzcGFjZT0icHJlc2VydmUiIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cGF0aCBkPSJNMzQuOSA0NDhoODEuNVYyNTAuMkwwIDE2M3YyNTAuMkMwIDQzMi41IDE1LjcgNDQ4IDM0LjkgNDQ4IiBzdHlsZT0iZmlsbDojNDI4NWY0Ii8+PHBhdGggZD0iTTM5NS42IDQ0OGg4MS41YzE5LjMgMCAzNC45LTE1LjcgMzQuOS0zNC45VjE2M2wtMTE2LjQgODcuMyIgc3R5bGU9ImZpbGw6IzM0YTg1MyIvPjxwYXRoIGQ9Ik0zOTUuNiA5OXYxNTEuM0w1MTIgMTYzdi00Ni41YzAtNDMuMi00OS4zLTY3LjgtODMuOC00MS45IiBzdHlsZT0iZmlsbDojZmJiYzA0Ii8+PHBhdGggZD0iTTExNi40IDI1MC4yVjk5TDI1NiAyMDMuNyAzOTUuNiA5OXYxNTEuM0wyNTYgMzU1IiBzdHlsZT0iZmlsbDojZWE0MzM1Ii8+PHBhdGggZD0iTTAgMTE2LjRWMTYzbDExNi40IDg3LjNWOTlMODMuOCA3NC41QzQ5LjIgNDguNiAwIDczLjIgMCAxMTYuNCIgc3R5bGU9ImZpbGw6I2M1MjIxZiIvPjwvc3ZnPg==", "slack": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbDpzcGFjZT0icHJlc2VydmUiIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cGF0aCBkPSJNMTA3LjkgMzIzLjZjMCAyOS43LTI0IDUzLjgtNTMuOCA1My44Uy4zIDM1My40LjMgMzIzLjZjMC0yOS43IDI0LTUzLjggNTMuOC01My44aDUzLjh6bTI2LjkgMGMwLTI5LjcgMjQtNTMuOCA1My44LTUzLjhzNTMuOCAyNCA1My44IDUzLjhWNDU4YzAgMjkuNy0yNCA1My44LTUzLjggNTMuOHMtNTMuOC0yNC01My44LTUzLjh6IiBzdHlsZT0iZmlsbDojZTAxZTVhIi8+PHBhdGggZD0iTTE4OC42IDEwNy43Yy0yOS43IDAtNTMuOC0yNC01My44LTUzLjhTMTU4LjguMSAxODguNi4xczUzLjggMjQgNTMuOCA1My44djUzLjh6bTAgMjcuM2MyOS43IDAgNTMuOCAyNCA1My44IDUzLjhzLTI0IDUzLjgtNTMuOCA1My44SDUzLjhDMjQgMjQyLjYgMCAyMTguNSAwIDE4OC44UzI0IDEzNSA1My44IDEzNXoiIHN0eWxlPSJmaWxsOiMzNmM1ZjAiLz48cGF0aCBkPSJNNDA0LjEgMTg4LjhjMC0yOS43IDI0LTUzLjggNTMuOC01My44czUzLjggMjQgNTMuOCA1My44LTI0IDUzLjgtNTMuOCA1My44aC01My44em0tMjYuOSAwYzAgMjkuNy0yNCA1My44LTUzLjggNTMuOC0yOS43IDAtNTMuOC0yNC01My44LTUzLjhWNTRjMC0yOS43IDI0LTUzLjggNTMuOC01My44czUzLjggMjQgNTMuOCA1My44eiIgc3R5bGU9ImZpbGw6IzJlYjY3ZCIvPjxwYXRoIGQ9Ik0zMjMuNCA0MDQuM2MyOS43IDAgNTMuOCAyNCA1My44IDUzLjggMCAyOS43LTI0IDUzLjgtNTMuOCA1My44LTI5LjcgMC01My44LTI0LTUzLjgtNTMuOHYtNTMuOHptMC0yNi45Yy0yOS43IDAtNTMuOC0yNC01My44LTUzLjhzMjQtNTMuOCA1My44LTUzLjhoMTM0LjhjMjkuNyAwIDUzLjggMjQgNTMuOCA1My44IDAgMjkuNy0yNCA1My44LTUzLjggNTMuOHoiIHN0eWxlPSJmaWxsOiNlY2IyMmUiLz48L3N2Zz4=", "google-calendar": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbDpzcGFjZT0icHJlc2VydmUiIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cGF0aCBkPSJNMzg3IDExNy41IDI2NS43IDEwNGwtMTQ4LjIgMTMuNUwxMDQgMjUyLjIgMTE3LjUgMzg3bDEzNC43IDE2LjhMMzg3IDM4N2wxMy41LTEzOC4xeiIgc3R5bGU9ImZpbGw6I2ZmZiIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMy43NSAzLjc1KSIvPjxwYXRoIGQ9Ik0xNzYuNTUgMzMwLjM1Yy0xMC4xLTYuOC0xNy0xNi43LTIwLjktMjkuOWwyMy40LTkuNmMyLjEgOC4xIDUuOCAxNC4zIDExLjEgMTguOCA1LjMgNC40IDExLjcgNi42IDE5LjEgNi42IDcuNiAwIDE0LjItMi4zIDE5LjctN3M4LjMtMTAuNiA4LjMtMTcuOHEwLTEwLjk1LTguNy0xOGMtNS44LTQuNi0xMy4xLTctMjEuOC03aC0xMy41di0yMy4xaDEyLjFjNy41IDAgMTMuOC0yIDE4LjktNi4xIDUuMS00IDcuNy05LjYgNy43LTE2LjZxMC05LjQ1LTYuOS0xNWMtNC42LTMuNy0xMC40LTUuNi0xNy40LTUuNi02LjkgMC0xMi4zIDEuOC0xNi40IDUuNS00IDMuNy03IDguMi04LjggMTMuNWwtMjMuMS05LjZjMy4xLTguNyA4LjctMTYuNCAxNi45LTIzIDguMy02LjYgMTguOC0xMCAzMS42LTEwIDkuNSAwIDE4IDEuOCAyNS41IDUuNXMxMy41IDguOCAxNy44IDE1LjJjNC4zIDYuNSA2LjQgMTMuOCA2LjQgMjEuOSAwIDguMy0yIDE1LjItNiAyMXEtNiA4LjU1LTE0LjcgMTMuMnYxLjRjNy42IDMuMiAxMy45IDguMSAxOC44IDE0LjdzNy4zIDE0LjQgNy4zIDIzLjYtMi4zIDE3LjMtNyAyNC41Yy00LjYgNy4yLTExLjEgMTIuOC0xOS4yIDE2LjktOC4yIDQuMS0xNy40IDYuMi0yNy42IDYuMi0xMS42IDAtMjIuNS0zLjQtMzIuNi0xMC4ybTE0My40LTExNi0yNS41IDE4LjYtMTIuOC0xOS41IDQ2LTMzLjJoMTcuN3YxNTYuN2gtMjUuM3YtMTIyLjZ6IiBzdHlsZT0iZmlsbDojMWE3M2U4Ii8+PHBhdGggZD0iTTM4NyA1MDguMiA1MDguMiAzODdsLTYwLjYtMjctNjAuNiAyNy0yNyA2MC42eiIgc3R5bGU9ImZpbGw6I2VhNDMzNSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMy43NSAzLjc1KSIvPjxwYXRoIGQ9Im05MC42IDQ0Ny42IDI2LjkgNjAuNkgzODdWMzg3SDExNy41eiIgc3R5bGU9ImZpbGw6IzM0YTg1MyIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMy43NSAzLjc1KSIvPjxwYXRoIGQ9Ik0zNi43LTMuOEMxNC4zLTMuOC0zLjggMTQuMy0zLjggMzYuN1YzODdsNjAuNiAyNi45IDYwLjYtMjYuOVYxMTcuNUgzODdsMjYuOS02MC42TDM4Ny0zLjh6IiBzdHlsZT0iZmlsbDojNDI4NWY0IiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgzLjc1IDMuNzUpIi8+PHBhdGggZD0iTS0zLjggMzg3djgwLjhjMCAyMi4zIDE4LjEgNDAuNCA0MC40IDQwLjRoODAuOFYzODd6IiBzdHlsZT0iZmlsbDojMTg4MDM4IiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgzLjc1IDMuNzUpIi8+PHBhdGggZD0iTTM4NyAxMTcuNVYzODdoMTIxLjNWMTE3LjVsLTYwLjYtMjYuOXoiIHN0eWxlPSJmaWxsOiNmYmJjMDQiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMuNzUgMy43NSkiLz48cGF0aCBkPSJNNTA4LjIgMTE3LjVWMzYuN2MwLTIyLjMtMTguMS00MC40LTQwLjQtNDAuNEgzODd2MTIxLjNoMTIxLjJ6IiBzdHlsZT0iZmlsbDojMTk2N2QyIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgzLjc1IDMuNzUpIi8+PC9zdmc+"};
+const title=i=>apps[i].name+' · '+apps[i].account;
+const contents=apps.map((a,i)=>{
+  const page=document.createElement('article'); page.tabIndex=-1; page.dataset.id=i;
+  const h=document.createElement('h2');h.textContent=title(i);page.append(h);
+  const label=document.createElement('label');label.textContent=i===2?'Event notes':i===3?'Message':'Draft reply';
+  const edit=document.createElement('textarea');label.append(edit);page.append(label);
+  const items=[
+    ['Ava · Friday dinner','Theo · Photos from the weekend','Library · Your reservation is ready','Nina · Train tickets'],
+    ['Maya · Review the handoff','Lee · Design notes','Studio · Weekly schedule','Ari · Calendar invite'],
+    ['09:00   Design review','11:30   Project check-in','14:00   Customer interview','16:30   Review the handoff'],
+    ['#studio · Drafts for Friday','#design · Review notes','#team · Weekly schedule','#help · Open questions']
+  ];
+  const heading=document.createElement('h3');heading.textContent=['Inbox','Inbox','Today','#studio'][i];page.append(heading);
+  for(const item of items[i]){const p=document.createElement('p');p.textContent=item;page.append(p)}
+  return page
+});
+function row(i,subtitle){
+  const b=document.createElement('button'),img=document.createElement('img'),label=document.createElement('span');
+  img.src=icons[apps[i].icon];img.alt='';
+  label.textContent=apps[i].name;const sub=document.createElement('small');sub.textContent=subtitle;label.append(sub);b.append(img,label);b.onclick=()=>activate(i);return b
+}
+function render(focus=false){
+  $('#space').value=apps[current].space;document.body.dataset.v=v;
+  $('#variant').textContent=v+' · '+variants[v];$('#arrangements').hidden=v!=='C';$('#arrangements').selectedIndex=paired?1:0;
+  const rail=$('aside');rail.replaceChildren();
+  apps.forEach((a,i)=>{if(a.space===apps[current].space){const b=row(i,a.account);b.setAttribute('aria-current',i===current);rail.append(b)}});
+  const shown=paired?[0,1]:[current];
+  contents.forEach((page,i)=>{page.hidden=!shown.includes(i);page.style.order=shown.indexOf(i)});
+  if(focus)contents[current].querySelector('textarea').focus({preventScroll:true});
+}
+function message(){
+  const hints=['Use the workspace controls to find the Work account.','Calendar belongs to the Projects workspace.','Type one more character in the draft you left here.'];
+  const active=step!==null&&step<tasks.length;
+  $('#taskText').textContent=active ? 'Task '+(step+1)+' of 3 · Open '+title(tasks[step])+'. '+hints[step] :
+    step===null ? 'Try three ways to switch between the same accounts.' :
+    v==='C' ? 'Comparison complete. Your times are in Trial results.' : 'Three switches complete. The next version uses '+variants[v==='A'?'B':'C'].toLowerCase()+'.';
+  $('#start').hidden=active||(step===3&&v==='C');
+  $('#start').textContent=step===3?'Try '+variants[v==='A'?'B':'C']:'Start '+variants[v].toLowerCase()+' tasks';
+  $('#prev').disabled=$('#next').disabled=active;
+  if(step===3&&v==='C') $('details').open=true;
+}
+function activate(i){
+  if(dialog.open)dialog.close();
+  current=i;last[apps[i].space]=i;if(![0,1].includes(i))paired=false;recent=[i,...recent.filter(n=>n!==i)];render(true);
+  if(step!==null&&step<tasks.length){
+    if(i!==tasks[step]){errors++;if(apps[i].name===apps[tasks[step]].name)wrongAccount++;return}
+    if(step!==2) finishTask(i);
+  }
+}
+function finishTask(i){
+    records.push({variant:v,task:title(i),seconds:((performance.now()-since)/1000).toFixed(2),errors,wrongAccount});
+    step++;errors=0;wrongAccount=0;message();since=performance.now();
+    $('#log').textContent=records.map(r=>r.variant+' · '+r.task+'   '+r.seconds+' s   '+r.errors+' wrong turns   '+r.wrongAccount+' wrong account').join('\n');
+}
+contents[0].querySelector('textarea').addEventListener('input',()=>{
+  if(step===2 && current===0) finishTask(0);
+});
+function setVariant(key){
+  v=key in variants?key:'A';const u=new URL(location);u.searchParams.set('variant',v);history.replaceState(null,'',u);
+  current=0;last={Daily:0,Projects:3};paired=false;recent=[0,1,2];step=null;contents.forEach(p=>{p.scrollTop=0;p.querySelector('textarea').value=''});
+  const draft=contents[0].querySelector('textarea');draft.value='Following up on Friday’s notes…';draft.setSelectionRange(13,13);render();message();
+}
+function cycle(dir){const keys=Object.keys(variants);setVariant(keys[(keys.indexOf(v)+dir+3)%3])}
+function results(){
+  const q=$('#query').value.trim().toLowerCase(),all=apps.map((_,i)=>i);
+  rows=(v==='A'?all.filter(i=>apps[i].space===apps[current].space):[...recent.filter(i=>i!==current),...all.filter(i=>!recent.includes(i)),current])
+    .filter(i=>v==='A'?(apps[i].name+' '+apps[i].account).toLowerCase().includes(q):q.split(/\s+/).every(w=>(title(i)+' '+apps[i].space).toLowerCase().includes(w)));
+  pick=Math.min(Math.max(0,pick),rows.length-1);const section=$('dialog section');section.replaceChildren();
+  rows.forEach((i,k)=>{const b=row(i,apps[i].account+' · '+apps[i].space);b.classList.toggle('highlight',v!=='A'&&pick===k);section.append(b)});
+  if(!rows.length)section.textContent='No matching connections';
+}
+$('#switcher').onclick=()=>{origin=document.activeElement;pick=0;$('#query').value='';results();dialog.showModal();$('#query').focus()};
+$('#cancel').onclick=()=>dialog.close();dialog.oncancel=()=>setTimeout(()=>origin?.focus(),0);
+$('#query').oninput=()=>{pick=0;results()};
+$('#query').onkeydown=e=>{if(v==='A')return;if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();pick+=e.key==='ArrowDown'?1:-1;results()}else if(e.key==='Enter'&&rows[pick]!==undefined){e.preventDefault();activate(rows[pick])}};
+$('#space').onchange=e=>{paired=false;activate(last[e.target.value])};
+$('#arrangements').onchange=e=>{paired=!!e.target.selectedIndex;activate(paired?1:current)};
+$('#prev').onclick=()=>cycle(-1);$('#next').onclick=()=>cycle(1);
+$('#start').onclick=()=>{if(step===3)cycle(1);else setVariant(v);step=0;errors=0;wrongAccount=0;render(true);message();since=performance.now()};
+document.onkeydown=e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(!dialog.open)$('#switcher').click()}else if(!dialog.open&&(step===null||step===3)&&!e.target.matches('input,textarea,select,[contenteditable]')&&['ArrowLeft','ArrowRight'].includes(e.key))cycle(e.key==='ArrowLeft'?-1:1)};
+$('#panes').append(...contents);
+setVariant(new URL(location).searchParams.get('variant'));
+</script></html>

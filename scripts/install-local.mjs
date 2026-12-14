@@ -1,4 +1,4 @@
-// Builds Hangar from source and installs it into /Applications, replacing whatever copy is there.
+// Legacy Electron installer. Never replace another application or a native installation.
 //
 // Run: npm run install:local
 //
@@ -34,6 +34,17 @@ if (process.platform !== 'darwin') {
   console.error('install:local builds and installs a macOS app, and this is not macOS.');
   process.exit(1);
 }
+
+function requireElectronDestination() {
+  if (!fs.existsSync(INSTALLED)) return;
+  const info = path.join(INSTALLED, 'Contents', 'Info.plist');
+  const result = spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', info], { encoding: 'utf8' });
+  if (result.status !== 0 || result.stdout.trim() !== BUNDLE_ID || fs.lstatSync(INSTALLED).isSymbolicLink()) {
+    console.error('Stopped before replacing Hangar. This installer only updates Electron. See native/README.md for native builds.');
+    process.exit(1);
+  }
+}
+requireElectronDestination();
 
 // Same reason as scripts/run-electron.mjs: inherited from an editor, it turns every Electron we
 // spawn — the icon renderer, `Hangar --quit` — into a plain node that does nothing useful.
@@ -130,6 +141,7 @@ run('codesign', ['--verify', '--deep', '--strict', '--verbose=1', built]);
 
 // --- 3. quit the running copy ---------------------------------------------------------------------
 
+requireElectronDestination();
 let bootedOut = false;
 
 if (hangarRunning()) {
@@ -186,6 +198,7 @@ fs.rmSync(aside, { recursive: true, force: true });
 // a signed bundle that loses any of them no longer verifies.
 run('ditto', [built, staging]);
 // Staged then renamed, so there is never a moment with a half-copied app at the real path.
+requireElectronDestination();
 if (fs.existsSync(INSTALLED)) fs.renameSync(INSTALLED, aside);
 fs.renameSync(staging, INSTALLED);
 fs.rmSync(aside, { recursive: true, force: true });

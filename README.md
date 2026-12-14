@@ -1,53 +1,30 @@
 # Hangar
 
+Hangar keeps your web apps in one Mac window. Each account has a separate browser store. Connections such as Gmail and Calendar can share one login when you choose the same account.
+
 [![CI](https://github.com/samuellee-zy/Hangar/actions/workflows/ci.yml/badge.svg)](https://github.com/samuellee-zy/Hangar/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A unified workspace for web apps on macOS — one window, isolated sessions per account, no
-subscription and no cloud account. Built as a replacement for Rambox, whose workspaces, multi-login,
-unlimited instances and custom apps all sit behind a paid tier.
+## Native Mac preview
 
-Your configuration lives in `~/Library/Application Support/Hangar/config.json` and nowhere else.
-No telemetry, no server-side copy of your service list.
+**Apple Silicon · macOS 26 or later.** The Swift, Rust and Chromium build is in local testing. Public downloads and Homebrew installation are pending signing, notarization and [release checks](docs/native/release-readiness.md).
 
-**Who it's for:** anyone who keeps eight browser tabs permanently open for work, wants two Gmail
-accounts signed in at once without a second browser profile, and would rather not rent that. It is a
-personal project shared publicly, not a product — see [Status](#status) for what isn't built.
+For a development build, use Node 24, npm, rustup, Xcode command-line tools with the macOS 26 SDK, and Python 3. From the repository root run
 
-## Quickstart
-
-Requires macOS and Node 22.22.2+ (CI runs 24; `.nvmrc` pins it).
-
-```bash
-npm install
-npm run install:local
+```sh
+npm ci
+npm run icon
+native/bootstrap.sh
+native/build.sh --candidate
 ```
 
-`npm install` also fetches the Electron binary — Electron 43 has no postinstall of its own, so this
-package runs its `install-electron` for it. `install:local` builds for this Mac, signs it, and
-installs it into `/Applications`, replacing and restarting a running copy. Run it again after any
-change. The build itself needs no network.
+This creates `native/.build/Hangar.app`. The candidate uses the same profile and bundle ID as the installed native app. Use a separate macOS test account to try it. For disposable automated profiles, run `native/check.sh`. The native profile lives in `~/Library/Application Support/Hangar Native`. Import a copy of an Electron configuration through **Settings → Workspaces**.
 
-To run from the repo instead, without installing: `npm start` (which builds first) or `npm run dev`.
+See the [native guide](native/README.md) for setup, shortcuts, upgrades and rollback. Save drafts before testing Sleep. For a link that fails on an earlier build, use **Open Link in Default Browser** in its context menu.
 
-### Signing, and why a local build needs it
+## Legacy Electron reference
 
-There is no Developer ID certificate. `install:local` signs each build anyway, because macOS
-**drops notifications for an unsigned app** without a word. By default it signs ad-hoc, which is
-enough for notifications, but macOS then asks again for camera and microphone after every rebuild.
-Run this once to make a local certificate, and those grants stick:
-
-```bash
-npm run cert:local
-```
-
-A bundle you built yourself is not quarantined, so there is no Gatekeeper prompt. `npm run dist`
-still makes an unsigned DMG, but on anyone else's Mac it shows the "damaged and can't be opened"
-dialog — which means unsigned, and which System Settings can't override for them. Homebrew stopped
-accepting casks that fail Gatekeeper on **1 September 2026**, so distribution beyond "build it
-yourself" needs a Developer ID. Details: [packaging.md](docs/packaging.md).
-
-## What it does
+The following features, npm launch commands and packaging notes describe the Electron version. Its configuration lives in `~/Library/Application Support/Hangar/config.json`. Use `npm run dev:isolated` for a separate development profile.
 
 **Panes.** 1–4 web views side by side, inset as rounded cards.
 - `⌘\` splits, `⌘⌥←/→` moves focus, and `⇧⌘⌥←/→` moves the pane itself.
@@ -114,21 +91,21 @@ in the tray and ⇧⌘J.
 **Right-click everywhere** — including inside the web views, where Electron gives you nothing by
 default: copy/paste, open-link-in-browser, and spelling suggestions.
 
-## Scripts
+## Legacy Electron scripts
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | electron-vite dev server with HMR |
 | `npm run dev:isolated` | The same, on a separate profile. Needed once the packaged app is installed — the single-instance lock is keyed on `userData`, so otherwise the dev copy hands off to the running one and exits |
 | `npm start` | Build and run the production bundle |
-| `npm run check` | Typecheck `src` and `tests`, run Vitest, enforce the module boundaries. The one to run before committing |
+| `npm run check` | Typecheck the app and portable code, run ESLint, and enforce module boundaries |
 | `npm test` | Vitest in watch mode |
 | `npm run test:coverage` | Vitest with coverage |
 | `npm run test:e2e` | Build, then the Playwright suite against a real Electron |
-| `npm run typecheck` / `typecheck:tests` | Either half of `check`'s typechecking on its own |
+| `npm run typecheck` / `typecheck:tests` | Typecheck the application or test sources |
 | `npm run check:boundaries` | `dependency-cruiser` alone |
 | `npm run graph` | Render the dependency graph to SVG. Needs Graphviz |
-| `npm run install:local` | Build for this Mac, sign, install into `/Applications`, restart it. The one to run after a change |
+| `npm run install:local` | Install or update Electron only. Refuses to replace native Hangar |
 | `npm run cert:local` | Once, optionally: a local signing certificate, so camera and microphone grants survive rebuilds |
 | `npm run dist` | Unsigned DMG into `dist/` |
 | `npm run dist:signed` | The same with a Developer ID, if you have one |
@@ -141,54 +118,7 @@ exits instantly with no window and no error.
 
 ## Testing
 
-**Vitest for the logic, Playwright for the window**, plus `dependency-cruiser` enforcing the module
-boundaries on every run. `npm run check` prints the current totals — they are deliberately not
-written here, having drifted three times in files that claimed two different numbers at once.
-
-The architecture is what makes this possible: `src/core/` is pure — no Electron, no React — so its
-logic runs under plain node with no window. That isn't a convention any more; `npm run check` fails
-the build if a `core` module imports `electron`, and each rule was verified by deliberately breaking
-it ([decisions #53](docs/decisions.md)).
-
-| Area | Covers |
-| --- | --- |
-| `config-store` | Atomic writes, corrupt-file quarantine, backup recovery, and that an **empty** config is valid rather than corrupt — the highest-stakes tests here |
-| `migrate` | v1/v2 → current end to end; partition names byte-identical; refuses input that would silently sign you out |
-| `shell-state` | State projection, `#n`/`#focused` resolution, and that removing a service touches all five structures that reference it |
-| `layout` | Pane geometry across all four rail positions, and pane lifecycle |
-| `shortcuts` | Every chord, and that a listener can't be double-registered |
-| `accounts` | The v1→v2 migration preserves every partition name |
-| `add-service` | Adding services, second accounts, custom URLs and their host allowlists |
-| `preferences` | Defaults merging and `set-preference` validation, to three levels deep |
-| `folders` / `workspaces` | Rail-tree invariants, migrations, and that deletion never strands a service |
-| `hibernate` | Which services are eligible to unload, and what reloads after a wake |
-| `notifications` | Banner-vs-count policy, DND, muting, window visibility, badge totals |
-| `permissions` | Policy by provenance, deny-by-default, orphan partition detection |
-| `recovery` | Which load failures matter, retry backoff, crash recovery, error-page escaping |
-| `push` / `push-manager` | Eligibility, replay suppression, payload extraction across six shapes, backoff; reconnect on wake |
-| `endpoint` | Asking a sleeping service's own API for its unread count, and the jitter that stops every service asking at once after a wake |
-| `keyboard` | Rebinding, conflict detection, displacement, and the chords that refuse to be rebound |
-| `drop` | Where a dragged tile lands: replace a pane, open one, or nothing |
-| `effects` | That every preference path maps to the side effect it needs — the guard against a setting that saves and does nothing |
-| `sync` / `sync-lifecycle` / `sync-guard` | The allowlist, the three-way decision, teardown, and the public-repo guard |
-| `launch-agent` | The launchd plist, including that a deliberate quit stays quit |
-| `resilience` | That a dead terminal mutes logging instead of killing the app |
-| `cookies` | Session-cookie promotion, including the `__Host-` rules that had silently never worked |
-| `accent` | Contrast lifting, and that no input can produce invalid CSS |
-| `catalog` | Data invariants: unique ids, icon files exist, every entry allows its own URL |
-| `tests/renderer/*` | React components under `@testing-library/react`: the rail, each Settings section, the drag layer, the error boundary |
-
-```bash
-npm run test:e2e
-```
-
-The Playwright tests cover what unit tests structurally can't: real windows, real
-`WebContentsView` hit-testing, the preload's main-world patches, and process lifecycle — a
-hibernated service receiving a push, ⌘W then reopening, a truncated config being quarantined.
-
-Each was verified by **reintroducing the bug it guards** and confirming it failed. Every run gets
-its own `userData` and a local fixture server, so they touch nothing real and pass on a machine
-that has never opened Gmail.
+Run `npm run check`, `npm run typecheck:tests`, `npm test -- --run` and `npm run test:e2e` for the shared and Electron suites. CI also builds the native candidate and runs the [native contracts](native/check.sh) on Apple Silicon.
 
 ## Docs
 
@@ -213,7 +143,7 @@ that has never opened Gmail.
 | [sync.md](docs/sync.md) | Config sync across machines: setup, what travels, conflicts |
 | [decisions.md](docs/decisions.md) | **Every finding that cost real time. Start here.** |
 
-## Status
+## Legacy Electron status
 
 **Built:** the shell (panes with resizable splits and optional headers, the command palette,
 keyboard, application menu, context menus), `hangar://` links and command-line flags, the control
@@ -249,7 +179,7 @@ Settings can show process resource measurements. Existing preferences are retain
 ## Contributing
 
 `main` is protected: it requires a pull request and a green CI run
-(`npm run check` plus the E2E suite on macOS). Fork, branch, open a PR.
+(static checks and the Mac build). Fork, branch, open a PR.
 
 Before changing behaviour, read [decisions.md](docs/decisions.md). It is a long list of things that
 looked correct, passed their tests, and were wrong anyway — a duplicated block that fired a full

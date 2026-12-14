@@ -1,0 +1,6 @@
+[Adblock Plus 2.0]
+! Hangar comparison starter list
+||doubleclick.net^
+||googlesyndication.com^
+||google-analytics.com^
+||facebook.com/tr/$third-party

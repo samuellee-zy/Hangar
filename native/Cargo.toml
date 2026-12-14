@@ -1,0 +1,11 @@
+[workspace]
+members = ["core"]
+resolver = "2"
+
+# Apple's loader validates alignment of the build-time procedural macro libraries.
+# Keep their original link-edit sections when using the pinned Rust toolchain.
+[profile.release]
+strip = "none"
+
+[profile.release.build-override]
+debug = 1
