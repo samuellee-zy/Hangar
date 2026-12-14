@@ -1,6 +1,8 @@
 # What makes Hangar ready for daily use and public release?
 
-**14 December 2026 · 0.2.0, build 2 · Apple Silicon, macOS 26+ · Publication blocked**
+**14 December 2026 · 0.2.0, build 3 · Apple Silicon, macOS 26+ · Publication blocked**
+
+Build 3 moves Muse to the top right of the window. The pane controls fixture checks its position in the single-pane window and the 480-point split layout. The performance and migration results below refer to build 2.
 
 This is a local test candidate. Keep the installed version and its recovery records until the migration trial passes. The [original Wayfinder map](wayfinder.md) retains the sidebar, global switcher, accessibility, performance and human comparison decisions from 8 December. The [build and recovery guide](../../native/README.md) describes the current commands.
 

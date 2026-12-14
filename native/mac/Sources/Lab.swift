@@ -1076,7 +1076,6 @@ struct LabView: View {
           Label("Switch connection", systemImage: "magnifyingglass")
         }.help("Switch connection")
         #if NATIVE_RELEASE
-          MuseToolbarButton(muse: lab.muse, toggle: lab.toggleMuse)
           Button { lab.chatsOpen = true } label: {
             Label("Chats", systemImage: "bubble.left.and.bubble.right")
           }.help("Chats")
@@ -1105,6 +1104,10 @@ struct LabView: View {
               }
             }
           }
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible)
+        ToolbarItem {
+          MuseToolbarButton(muse: lab.muse, toggle: lab.toggleMuse)
         }.sharedBackgroundVisibility(.hidden)
       #else
         ToolbarItem {

@@ -33,7 +33,7 @@ On a fresh profile, click **Add connection…**, select Gmail and name the accou
 
 ## Muse
 
-Choose **Muse** in the window toolbar or **Toggle Muse** in the command palette. The first open creates a local Chromium store for your personal Meta account. Muse stays available across connections and workspaces. Drag its left divider to resize it, or adjust the divider with VoiceOver. On a narrow window it overlays the workspace. Hiding the panel preserves its draft and lets replies arrive in the background.
+Choose **Muse** at the top right of the window or **Toggle Muse** in the command palette. The first open creates a local Chromium store for your personal Meta account. Muse stays available across connections and workspaces. Drag its left divider to resize it, or adjust the divider with VoiceOver. On a narrow window it overlays the workspace. Hiding the panel preserves its draft and lets replies arrive in the background.
 
 The live compatibility check on 8 December 2026 opened the existing conversation at `https://muse.ai/` and received a reply after a Hangar relaunch. Sign-in used `auth.muse.ai`, `auth.meta.com`, `www.facebook.com` and `www.instagram.com`. The main chat used the root address. The panel remembers direct chat paths locally and starts collapsed after relaunch. To repeat the signed-app fixture, run `python3 -B native/acceptance/muse.py` after building the release and the acceptance input helpers.
 

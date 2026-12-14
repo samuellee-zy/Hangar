@@ -99,6 +99,13 @@ import ScreenCaptureKit
     }
     return try find(id)
   }
+  private func checkMusePosition() async throws {
+    let muse = try await control("toggle-muse")
+    let right = window.frame.maxX - muse.center.x
+    let top = muse.center.y - (NSScreen.screens[0].frame.maxY - window.frame.maxY)
+    try check(muse.enabled && (0...70).contains(right) && (0...44).contains(top),
+      "Muse is not at the top right at width \(window.frame.width). Insets \(right), \(top)")
+  }
   private func activate() async throws {
     if !NSApp.isActive {
       NSApp.activate(ignoringOtherApps: true)
@@ -327,6 +334,7 @@ import ScreenCaptureKit
     lab.edit(.setPreference(section: "appearance", key: "paneHeaders", valueJson: "false"))
     try await settle()
     try await capture("single-pane", window: window)
+    try await checkMusePosition()
     if mode == "light" {
       let twins = state.connections.filter { $0.catalogId == "gmail" }
       try check(twins.count == 2 && twins[0].accountName == twins[1].accountName &&
@@ -427,6 +435,7 @@ import ScreenCaptureKit
     if let p = state.panes.first(where: { (try? find("more-" + $0.serviceId)) != nil }),
       let pane = lab.sessions[p.serviceId] { try await checkBack(pane, menu: p) }
     try await capture("narrow", window: window)
+    try await checkMusePosition()
     window.setContentSize(CGSize(width: 940, height: 660))
     try await settle()
     print("Back passed single, inactive split, maximised, and narrow pane checks")
