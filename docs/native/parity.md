@@ -1,6 +1,6 @@
-# Native parity inventory
+# Mac acceptance inventory
 
-Generated from the local Electron command, preference and keyboard tables. Implementation evidence and remaining gates are in delivery.md.
+Use this list for manual review. The [Swift action table](../../native/mac/Sources/NativeAction.swift) defines the shortcuts, and [Settings](../../native/mac/Sources/WorkspaceSettings.swift) defines the visible preferences. Check the [release map](release-readiness.md) for open trials.
 
 ## Menu actions and shortcuts
 
@@ -18,7 +18,7 @@ Generated from the local Electron command, preference and keyboard tables. Imple
 | Zoom in | meta+= | view | Invoke `zoom-in` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
 | Zoom out | meta+- | view | Invoke `zoom-out` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
 | Actual size | meta+0 | view | Invoke `zoom-reset` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
-| Split pane | meta+\ | view | Invoke `split` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
+| Open in Split View… | meta+\ | view | Invoke `split` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
 | Maximise pane | shift+meta+enter | view | Invoke `maximise-pane` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
 | Focus previous pane | alt+meta+arrowleft | view | Invoke `focus-prev-pane` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
 | Focus next pane | alt+meta+arrowright | view | Invoke `focus-next-pane` from the native action list and its assigned chord. Compare the focused pane and persisted state. |
@@ -85,7 +85,7 @@ Generated from the local Electron command, preference and keyboard tables. Imple
 
 ## Command inventory
 
-The reference dispatch lives in src/main/window/commands and src/core/commands.ts. Exercise each operation through its originating control with two accounts and a populated workspace. Compare the result, including focus, persistence and errors, with Electron.
+The table groups behavior by operation. Exercise each through its originating control with two accounts and a populated workspace. Check focus, persistence and errors against the intended Mac behavior.
 
 | Command | Native implementation or review location | Acceptance scenario |
 | --- | --- | --- |

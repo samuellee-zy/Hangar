@@ -1,25 +1,4 @@
-/**
- * Unread counts, keyed by service id.
- *
- * **Why this exists as its own thing.** `unread` used to be a field on `ServiceRuntime` — the
- * object holding a service's live `WebContentsView`. That coupled the count to the view's
- * lifetime, and two features broke on it:
- *
- *   1. **Hibernation wiped the count.** `sleep()` destroys the runtime, so "3 unread in Slack"
- *      evaporated the moment Slack idled out. Dock badge, tray count and folder roll-up all reset
- *      with no user action.
- *   2. **Web Push was dropped entirely.** A push exists precisely to reach you when the service
- *      *isn't* running. `handleNotification` bailed on a missing runtime, so every push for a
- *      hibernated service was decrypted, deduplicated, marked consumed — and discarded. The whole
- *      point of Phase 3.6 was that hibernating a service shouldn't mean going silent on it, and
- *      this is why it did.
- *
- * A count outliving its view is the entire requirement, so it lives here rather than there.
- *
- * **Not persisted.** A restart legitimately starts from zero — you have not been notified of
- * anything yet this session — and persisting would mean a disk write per notification.
- */
-
+// Counts and page readings are independent of a browser pane's lifetime.
 import type { DomUnreadProbe, DomUnreadRule } from '../../shared/types';
 
 export class UnreadCounts {
@@ -161,8 +140,8 @@ export function countFromBadgeText(text: string): number {
  * whose anchor is missing has not loaded and is skipped, so a fallback rule below it still gets its
  * turn.
  *
- * `probes` is untyped on the way in because it arrives from a page over IPC — a service's own
- * JavaScript can reach the bridge, so nothing about its shape is a given.
+ * The isolated reader observes a website-controlled DOM. Validate the probe shape
+ * before interpreting counts.
  */
 export function unreadFromDom(
   rules: DomUnreadRule[] | undefined,

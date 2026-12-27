@@ -1,14 +1,17 @@
-// JavaScriptCore uses the same pinned protobuf schemas as the Electron receiver.
+// Bundle the pinned protobuf schemas for JavaScriptCore.
 import schemas from '@eneris/push-receiver/dist/protos.js';
+import cef from '../chromium/cef.json' with {type: 'json'};
 import { extractNotification } from '../../src/core/push/policy.ts';
 
 const {checkin_proto: checkin, mcs_proto: mcs} = schemas;
-const version = '158.0.8127.18';
+const version = cef.version.split('+chromium-')[1];
+const channel = checkin.ChromeBuildProto.Channel['CHANNEL_' + cef.channel.toUpperCase()];
+if (!version || !channel) throw new Error('Invalid Chromium build description');
 const unpack = (type, bytes) => type.toObject(type.decode(Uint8Array.from(bytes)), {longs: String, bytes: String});
 export function checkinRequest(timeZone) {
   return Array.from(checkin.AndroidCheckinRequest.encode({
     version: 3, userSerialNumber: 0, fragment: 0, timeZone,
-    checkin: {type: 3, chromeBuild: {platform: 2, chromeVersion: version, channel: 1}},
+    checkin: {type: 3, chromeBuild: {platform: 2, chromeVersion: version, channel}},
   }).finish());
 }
 export function checkinReply(bytes) { return unpack(checkin.AndroidCheckinResponse, bytes); }

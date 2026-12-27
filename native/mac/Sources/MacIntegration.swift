@@ -111,16 +111,6 @@ import Carbon
       let executable = Bundle.main.executablePath
     else { return }
     let fm = FileManager.default
-    let choice = profile.directory.deletingLastPathComponent().appendingPathComponent(
-      "Hangar Cutover/login-choice.json")
-    if fm.fileExists(atPath: choice.path) {
-      let enabled = try JSONDecoder().decode(Bool.self, from: Data(contentsOf: choice))
-      try profile.apply(
-        .edit(
-          change: .setPreference(
-            section: "behaviour", key: "launchAtLogin", valueJson: enabled ? "true" : "false")))
-      try fm.removeItem(at: choice)
-    }
     let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent(
       "Library/LaunchAgents", isDirectory: true)
     let file = dir.appendingPathComponent("dev.hangar.mac.plist")

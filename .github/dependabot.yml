@@ -1,5 +1,3 @@
-# Weekly, grouped, so an update is one PR to read rather than a dozen to close. CI runs on each, and
-# branch protection means nothing lands without it passing.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -7,43 +5,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    # The groups carry minor and patch updates only. The first grouped PR bundled six majors with
-    # eighteen routine bumps — TypeScript 7, Vite 8, Vitest 5, electron-vite 5 among them — and
-    # failed at `npm ci`, since electron-vite 5 doesn't support Vite 8; the Electron security patch
-    # in it sat behind that. Any other major comes as a PR of its own, to be judged on its own.
     groups:
-      dev-dependencies:
-        dependency-type: development
-        update-types: ['minor', 'patch']
-      runtime-dependencies:
+      page-dependencies:
         dependency-type: production
-        update-types: ['minor', 'patch']
-    # Majors taken on purpose, by hand, not as a routine bump:
-    # - Electron: new APIs, removed ones, a different Chromium.
-    # - The build toolchain: TypeScript, Vite, Vitest, electron-vite and the React plugin move
-    #   together — each constrains the next's versions — so one on its own can't install. As of
-    #   TypeScript 6, Vite 7 and electron-vite 5, the next ones wait upstream: TypeScript 7 on
-    #   typescript-eslint (<6.1), Vite 8 and plugin-react 6 on electron-vite 6 (beta). See backlog §14.3.
-    ignore:
-      - dependency-name: electron
-        update-types: ['version-update:semver-major']
-      - dependency-name: typescript
-        update-types: ['version-update:semver-major']
-      # And 6.1 on: typescript-eslint's peer range stops below it, so the grouped PR would fail
-      # `npm ci` with it in, as the first one did. package.json holds it at 6.0.x for the same reason.
-      - dependency-name: typescript
-        versions: ['>=6.1.0']
-      - dependency-name: vite
-        update-types: ['version-update:semver-major']
-      - dependency-name: vitest
-        update-types: ['version-update:semver-major']
-      - dependency-name: '@vitest/*'
-        update-types: ['version-update:semver-major']
-      - dependency-name: electron-vite
-        update-types: ['version-update:semver-major']
-      - dependency-name: '@vitejs/plugin-react'
-        update-types: ['version-update:semver-major']
-
+        update-types: [minor, patch]
+      build-and-test:
+        dependency-type: development
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -2,6 +2,7 @@
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
 #include "include/cef_client.h"
+#include "include/cef_response_filter.h"
 #include "include/cef_urlrequest.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/wrapper/cef_library_loader.h"
@@ -20,15 +21,31 @@
 @implementation HGApplication
 - (void)sendEvent:(NSEvent *)event {
   CefScopedSendingEvent scope;
-  if (event.type == NSEventTypeLeftMouseDown && event.window && !event.window.attachedSheet) {
+  bool focus = event.type == NSEventTypeLeftMouseDown;
+  bool keyboardAction = event.type == NSEventTypeKeyUp &&
+      (event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76);
+  if ((focus || event.type == NSEventTypeLeftMouseUp || keyboardAction) &&
+      event.window && !event.window.attachedSheet) {
     NSView *root = event.window.contentView;
     // hitTest: takes a point in the receiver's superview. The SwiftUI content
     // view can be flipped, so using its own coordinates can hit a page below a header.
-    NSPoint location = [root.superview convertPoint:event.locationInWindow fromView:nil];
-    for (NSView *hit = [root hitTest:location]; hit; hit = hit.superview) {
+    NSPoint location = keyboardAction ? NSZeroPoint : [root.superview convertPoint:event.locationInWindow fromView:nil];
+    NSResponder *responder = event.window.firstResponder;
+    NSView *initial = keyboardAction ? ([responder isKindOfClass:NSView.class] ? (NSView *)responder : nil)
+                                     : [root hitTest:location];
+    for (NSView *hit = initial; hit; hit = hit.superview) {
       if ([hit isKindOfClass:HGChromiumView.class]) {
         auto pane = (HGChromiumView *)hit;
-        if (pane.gotFocus) pane.gotFocus();
+        if (focus && pane.gotFocus) pane.gotFocus();
+        if (!focus && pane.playXVideo) {
+          // Read the isolated world's click result promptly instead of
+          // waiting up to two seconds for the next workspace poll.
+          __weak HGChromiumView *weakPane = pane;
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            HGChromiumView *view = weakPane;
+            if (view.window.isKeyWindow && !view.window.attachedSheet) [view pollDocuments];
+          });
+        }
         break;
       }
     }
@@ -194,8 +211,33 @@ void scheduleWork(int64_t delay) {
   [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
+#ifdef HANGAR_FIXTURE
+// Only the local synthetic tenant is mapped directly to the test TLS server.
+// Mark that one socket public to exercise Chromium's real loopback prompt.
+std::string testIssuerAddress() {
+  const char *port = getenv("HANGAR_WORKSPACE_TLS");
+  if (!port || !getenv("HANGAR_WORKSPACE_FIXTURE") || !getenv("HANGAR_PUBLIC_CHECK")) return {};
+  char *end = nullptr;
+  long n = strtol(port, &end, 10);
+  if (*end || n < 1024 || n > 65535) return {};
+  return "127.0.0.1:" + std::to_string(n);
+}
+#endif
+
 class Application final : public CefApp, public CefBrowserProcessHandler {
 public:
+#ifdef HANGAR_FIXTURE
+  // Only disposable profiles can start this test target. Without a test
+  // Keychain, macOS may deny the ad hoc app any persistent cookie storage.
+  void OnBeforeCommandLineProcessing(const CefString &, CefRefPtr<CefCommandLine> command) override {
+    command->AppendSwitch("use-mock-keychain");
+    const auto endpoint = testIssuerAddress();
+    if (!endpoint.empty()) {
+      command->AppendSwitchWithValue("host-resolver-rules", "MAP fictional-organization.okta.com " + endpoint);
+      command->AppendSwitchWithValue("ip-address-space-overrides", endpoint + "=public");
+    }
+  }
+#endif
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {
     return this;
   }
@@ -235,16 +277,19 @@ private:
 };
 
 #include "MediaPermissions.inc"
+#include "XVideo.inc"
 
 // A provider can open a blank tab during a click, then assign the resolved file
 // URL later. Tag that individual tab at creation; concurrent tabs and call
 // popups still use the original pane's lifecycle, routing and permissions.
 class ActivatedPopup final : public CefClient {
 public:
-  ActivatedPopup(CefRefPtr<CefClient> pane, NSString *source, bool tab)
-      : source(source), tab(tab), pane_(pane) {}
+  ActivatedPopup(CefRefPtr<CefClient> pane, NSString *source, bool tab, int issuer = 0, uint64_t document = 0)
+      : source(source), tab(tab), issuer(issuer), document(document), pane_(pane) {}
   NSString *source;
   bool tab;
+  int issuer;
+  uint64_t document;
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return pane_->GetLifeSpanHandler(); }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return pane_->GetRequestHandler(); }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return pane_->GetDisplayHandler(); }
@@ -274,7 +319,7 @@ class PaneClient final : public CefClient,
                          public CefResourceRequestHandler,
                          public CefDevToolsMessageObserver {
 public:
-  explicit PaneClient(HGChromiumView *owner) : owner_(owner) {
+  explicit PaneClient(HGChromiumView *owner) : indexesVideos(owner.xVideoResponse != nil), owner_(owner) {
     filters.rules = owner.filterRules;
   }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -337,16 +382,22 @@ public:
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus, int, const CefString&) override {
     inspections.erase(browser->GetIdentifier());
+    endVerification(browser->GetIdentifier());
+    verificationSites.erase(browser->GetIdentifier());
+    workspaceRedirects.erase(browser->GetIdentifier());
     cancelBrowserCapture(browser->GetIdentifier());
-    if (main && main->IsSame(browser) && !closing && !stopping && owner_.loadFailed)
-      owner_.loadFailed(@"The page stopped responding. Reload to reconnect.");
+    if (main && main->IsSame(browser) && !closing && !stopping) {
+      if (owner_.rendererStopped) owner_.rendererStopped();
+      else if (owner_.loadFailed) owner_.loadFailed(@"The page stopped responding. Reload to reconnect.");
+    }
   }
 #include "PageInspection.inc"
+#include "OktaVerify.inc"
   std::set<std::string> grantedHosts;
   std::set<uint32_t> downloads;
   std::set<int> callPopups;
   std::set<int> teamsPopups;
-  struct Activation { NSString *source; bool tab; };
+  struct Activation { NSString *source; bool tab; int issuer = 0; uint64_t document = 0; };
   std::map<int, Activation> pendingLinks;
   std::map<int, Activation> redirectLinks;
   std::set<int> handedOff;
@@ -446,6 +497,8 @@ public:
     const bool top = frame->IsMain();
     const bool delayed = top && ![raw isEqual:@"about:blank"] && pendingLinks.contains(id);
     const bool inherited = top && redirect && redirectLinks.contains(id);
+    NSString *workspaceRedirect = top && redirect && workspaceRedirects.contains(id)
+        ? workspaceRedirects.at(id) : nil;
     const bool get = request->GetMethod() == "GET";
     Activation click = delayed ? pendingLinks.at(id) : inherited ? redirectLinks.at(id)
         : Activation{stringOf(frame->GetURL()), false};
@@ -453,6 +506,7 @@ public:
     if (top) {
       if (delayed) pendingLinks.erase(id);
       redirectLinks.erase(id);
+      workspaceRedirects.erase(id);
     }
     auto cancel = [&]() {
       if (delayed) {
@@ -465,6 +519,28 @@ public:
       }
       return true;
     };
+    if (verifyScheme(raw)) {
+      // Keep the provider page intact while the installed app responds.
+      // Never route a challenge through the general external-link path.
+      if (!get || redirect) return cancel();
+      if (delayed) {
+        cancel();
+        auto self = CefRefPtr<PaneClient>(this);
+        const int issuer = click.issuer;
+        const auto document = click.document;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (!issuer || !browsers.contains(issuer) || !self->verificationDocuments.contains(issuer) ||
+              self->verificationDocuments.at(issuer) != document) return;
+          auto parent = browsers.at(issuer);
+          self->verifyLink(parent, parent->GetMainFrame(), raw);
+        });
+        return true;
+      }
+      NSString *referrer = stringOf(request->GetReferrerURL());
+      if (!referrer.length || [HGCaptureSite(referrer) isEqual:activeIssuer(browser)])
+        verifyLink(browser, frame, raw);
+      return true;
+    }
     if (activated && top && !redirect) {
       auto origin = delayed ? main : browser;
       if (origin && (openHuddleLink(origin, raw) || routeTeamsInvite(origin, raw))) return cancel();
@@ -491,8 +567,13 @@ public:
       cancelBrowserCapture(browser->GetIdentifier(), frame);
       return false;
     }
-    // Consent is tied to this live browser and the exact HTTPS host. Device policy remains separate.
-    if (route && frame->IsMain() && !gesture && request->GetMethod() == "GET" &&
+    // Server-side redirects belong to the last accepted request even if
+    // Google has not committed a document. Do not replay SAML requests.
+    NSString *origin = workspaceRedirect ?: (delayed ? click.source : stringOf(frame->GetURL()));
+    NSString *method = stringOf(request->GetMethod());
+    bool workspaceLogin = top && owner_.workspaceSignIn && owner_.workspaceSignIn(origin, raw, method);
+    // Other identity providers still require consent for the exact HTTPS host.
+    if (route && !workspaceLogin && top && !gesture && get &&
         [dest.scheme isEqualToString:@"https"] && dest.host.length && !dest.user && !dest.password &&
         owner_.trustedOrigin && !owner_.trustedOrigin(raw) && owner_.trustedOrigin(stringOf(frame->GetURL()))) {
       NSSet *keys = [NSSet setWithArray:[dest.queryItems valueForKey:@"name"] ?: @[]];
@@ -512,8 +593,14 @@ public:
         return true;
       }
     }
-    if (!route || !route(click.source, raw, stringOf(request->GetMethod()), !top, click.tab,
-                         delayed && !click.tab, gesture, redirect, delayed || inherited)) return cancel();
+    if (!route || !route(workspaceLogin || workspaceRedirect ? origin : click.source, raw, method, !top, click.tab,
+                         delayed && !click.tab, gesture, redirect, delayed || (inherited && !workspaceRedirect))) return cancel();
+    if (workspaceLogin) enteredWorkspaceLogin(id, origin, raw);
+    if (top && owner_.oktaOrigin) {
+      NSString *site = HGCaptureSite(raw);
+      if ([site isEqual:@"https://accounts.google.com"] || (workspaceLogin && site))
+        workspaceRedirects[id] = site;
+    }
     if (activated && top) redirectLinks[id] = click;
     cancelBrowserCapture(browser->GetIdentifier(), frame);
     return false;
@@ -522,6 +609,10 @@ public:
                         const CefString &url, WindowOpenDisposition disposition,
                         bool gesture) override {
     auto route = owner_.allowNavigation;
+    if (verifyScheme(stringOf(url))) {
+      verifyLink(browser, frame, stringOf(url));
+      return true;
+    }
     if (gesture && (openHuddleLink(browser, stringOf(url)) || routeTeamsInvite(browser, stringOf(url))))
       return true;
     return !route || !route(stringOf(frame->GetURL()), stringOf(url), @"GET", NO, newTab(disposition),
@@ -538,8 +629,21 @@ public:
     bool inherited = (owner_.allowsBlankPopups || teamsPopups.contains(source->GetIdentifier())) && source->IsPopup() &&
                      opener->IsMain() &&
                      [origin isEqualToString:@"about:blank"];
-    if (!route || (!inherited && (!owner_.trustedOrigin || !owner_.trustedOrigin(origin)))) return true;
     NSString *target = url.empty() ? @"about:blank" : stringOf(url);
+    if (verifyScheme(target)) {
+      verifyLink(source, opener, target);
+      return true;
+    }
+    if (gesture && opener->IsMain() && [target isEqual:@"about:blank"] && activeIssuer(source)) {
+      const int id = source->GetIdentifier();
+      client = new ActivatedPopup(this, HGCaptureSite(origin), newTab(disposition), id, verificationDocuments.at(id));
+      info.runtime_style = source->GetHost()->GetRuntimeStyle();
+      return false;
+    }
+    bool workspaceLogin = opener->IsMain() && owner_.workspaceSignIn &&
+                          owner_.workspaceSignIn(origin, target, @"GET");
+    if (!route || (!inherited && !workspaceLogin && (!owner_.trustedOrigin || !owner_.trustedOrigin(origin))))
+      return true;
     client = this; // Each new window needs its own activation.
     bool teamsOpener = owner_.teamsOrigin && opener->IsMain() && (owner_.teamsOrigin(origin) || inherited);
     // A script-created Teams call window needs its opener. A clicked invite uses our screen-picker window.
@@ -565,6 +669,11 @@ public:
       info.runtime_style = source->GetHost()->GetRuntimeStyle();
       return false;
     }
+    // The child's first navigation can report an empty URL as its source.
+    if (workspaceLogin) {
+      client = new ActivatedPopup(this, origin, newTab(disposition));
+      info.runtime_style = source->GetHost()->GetRuntimeStyle();
+    }
     return !route(origin, target, @"GET", NO, newTab(disposition),
                   disposition == CEF_WOD_NEW_POPUP, gesture, NO, NO);
   }
@@ -574,7 +683,7 @@ public:
     ids.insert(id);
     if (browser->IsPopup() && browser->GetHost()->GetClient().get() != static_cast<CefClient *>(this)) {
       auto tagged = static_cast<ActivatedPopup *>(browser->GetHost()->GetClient().get());
-      pendingLinks[id] = {tagged->source, tagged->tab};
+      pendingLinks[id] = {tagged->source, tagged->tab, tagged->issuer, tagged->document};
     }
     if (openingCall && !creatingCallLink && !browser->IsPopup() &&
         browser->GetHost()->GetRuntimeStyle() == CEF_RUNTIME_STYLE_CHROME) {
@@ -635,6 +744,9 @@ public:
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
     int id = browser->GetIdentifier();
     cancelBrowserCapture(id);
+    endVerification(id);
+    verificationSites.erase(id);
+    workspaceRedirects.erase(id);
     if (main && main->IsSame(browser))
       main = nullptr;
     if (callWindow && callWindow->IsSame(browser))
@@ -681,15 +793,29 @@ public:
   }
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
     inspections.erase(browser->GetIdentifier());
-    if (frame->IsMain()) redirectLinks.erase(browser->GetIdentifier());
+    if (frame->IsMain()) {
+      redirectLinks.erase(browser->GetIdentifier());
+      verificationPage(browser->GetIdentifier(), frame);
+    }
     cancelBrowserCapture(browser->GetIdentifier(), frame);
+    if (!closing && !stopping && frame->IsMain() && main && main->IsSame(browser) && owner_.documentStarted) {
+      NSString *scheme = [NSURL URLWithString:stringOf(frame->GetURL())].scheme.lowercaseString;
+      if ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]) {
+        if (indexesVideos) ++videoDocument;
+        owner_.documentStarted();
+      }
+    }
   }
   void OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                    ErrorCode code, const CefString &message,
-                   const CefString &) override {
-    if (frame->IsMain() && !browser->IsPopup() && code != ERR_ABORTED &&
-        owner_.loadFailed)
-      owner_.loadFailed(stringOf(message));
+                   const CefString &failedURL) override {
+    if (!frame->IsMain() || code == ERR_ABORTED || closing || stopping) return;
+    workspaceRedirects.erase(browser->GetIdentifier());
+    if (main && main->IsSame(browser) && owner_.documentResult)
+      owner_.documentResult(static_cast<NSInteger>(code), stringOf(failedURL));
+    else if (owner_.loadFailed)
+      owner_.loadFailed(browser->IsPopup() ? @"A separate window failed to load. Check your connection or open the website in your browser."
+                                         : stringOf(message));
   }
   // CEF SetZoomLevel is scoped to the origin in the account store. A
   // document stylesheet keeps a pop-out independent from its live pane.
@@ -708,7 +834,9 @@ public:
     frame->ExecuteJavaScript(script.UTF8String, "", 0);
   }
   void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                 int) override {
+                 int status) override {
+    if (status > 0 && !closing && !stopping && frame->IsMain() && main && main->IsSame(browser) && owner_.documentResult)
+      owner_.documentResult(status, stringOf(frame->GetURL()));
     if (frame->IsMain() && main && main->IsSame(browser) &&
         (owner_.pageZoom != 1 || main->GetHost()->GetZoomLevel() != 0))
       applyPageZoom(owner_.pageZoom);
@@ -776,9 +904,11 @@ public:
       capturing.erase(browser->GetIdentifier());
   }
   bool OnShowPermissionPrompt(
-      CefRefPtr<CefBrowser>, uint64_t, const CefString &origin,
+      CefRefPtr<CefBrowser> browser, uint64_t prompt, const CefString &origin,
       uint32_t requested,
       CefRefPtr<CefPermissionPromptCallback> callback) override {
+    if (requested == CEF_PERMISSION_TYPE_LOOPBACK_NETWORK)
+      return askLoopback(browser, prompt, stringOf(origin), callback);
     const uint32_t devices =
         CEF_PERMISSION_TYPE_CAMERA_STREAM | CEF_PERMISSION_TYPE_MIC_STREAM;
     if (requested == CEF_PERMISSION_TYPE_NOTIFICATIONS && owner_.enablesPush &&
@@ -851,11 +981,49 @@ public:
                   }];
     return true;
   }
+  // The IO thread is the only writer to this request map. Bound peak memory
+  // and discard partial data if a load fails or the page closes.
+  const bool indexesVideos;
+  std::atomic<uint64_t> videoDocument{0};
+  std::map<uint64_t, CefRefPtr<XTimelineResponse>> timelineResponses;
+  CefRefPtr<CefResponseFilter> GetResourceResponseFilter(
+      CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+      CefRefPtr<CefResponse> response) override {
+    if (!indexesVideos || timelineResponses.size() >= 4 || response->GetStatus() != 200 ||
+        response->GetMimeType() != "application/json" || !XTimelineRequest(browser, frame, request))
+      return nullptr;
+    auto key = request->GetIdentifier();
+    if (!key || timelineResponses.contains(key)) return nullptr;
+    auto tap = CefRefPtr<XTimelineResponse>(new XTimelineResponse(videoDocument.load()));
+    timelineResponses.emplace(key, tap);
+    return tap;
+  }
+  void OnResourceLoadComplete(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+                              CefRefPtr<CefRequest> request, CefRefPtr<CefResponse>,
+                              URLRequestStatus status, int64_t) override {
+    if (timelineResponses.empty()) return;
+    auto it = timelineResponses.find(request->GetIdentifier());
+    if (it == timelineResponses.end()) return;
+    @autoreleasepool {
+      uint64_t document = it->second->generation;
+      NSData *bytes = it->second->take();
+      timelineResponses.erase(it);
+      if (status != UR_SUCCESS || !bytes.length || !frame || !frame->IsValid()) return;
+      auto client = CefRefPtr<PaneClient>(this);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        HGChromiumView *owner = client->owner_;
+        if (!client->closing && !stopping && document == client->videoDocument.load() &&
+            owner.xVideoResponse && frame->IsValid() &&
+            [stringOf(frame->GetURL()) hasPrefix:@"https://x.com/"])
+          owner.xVideoResponse(bytes);
+      });
+    }
+  }
   CefRefPtr<CefResourceRequestHandler>
   GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
                             CefRefPtr<CefRequest>, bool, bool,
                             const CefString &, bool &) override {
-    return blocking.load() ? this : nullptr;
+    return (blocking.load() || indexesVideos) ? this : nullptr;
   }
   cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,
                                           CefRefPtr<CefFrame> frame,
@@ -880,6 +1048,7 @@ public:
   }
   void Close() {
     closing = true;
+    for (int id : std::set<int>(ids)) endVerification(id);
     cancelCaptureRequests([&](const auto &r) { return ids.contains(r.browserID); });
     for (int id : std::set<int>(ids))
       if (browsers.contains(id))
@@ -911,12 +1080,18 @@ void HGConfigureSpelling(NSArray<NSString *> *languages) {
   spellLanguages->SetList(list);
   for (auto &entry:contexts) setProxy(entry.second);
 }
+BOOL HGUsesSystemProxy(void) {
+  return !proxyPreference || proxyPreference->GetDictionary()->GetString("mode") == "system";
+}
 void HGConfigureProxy(NSString *mode,NSString *host,NSInteger port) {
   auto dict=CefDictionaryValue::Create();
   if ([mode isEqualToString:@"system"]) dict->SetString("mode","system");
   else if ([mode isEqualToString:@"none"]) dict->SetString("mode","direct");
   else if ([@[@"http",@"socks4",@"socks5"] containsObject:mode] && port>0 && port<=65535 && host.length) {
     dict->SetString("mode","fixed_servers");
+#ifdef HANGAR_FIXTURE
+    if (!testIssuerAddress().empty()) dict->SetString("bypass_list", "fictional-organization.okta.com");
+#endif
     dict->SetString("server",[NSString stringWithFormat:@"%@://%@:%ld",mode,host,(long)port].UTF8String);
   } else return;
   proxyPreference=CefValue::Create();proxyPreference->SetDictionary(dict);
@@ -1035,6 +1210,7 @@ void HGStopChromium(void (^finished)(void)) {
 - (void)viewWillMoveToWindow:(NSWindow *)next {
   if (self.window && self.window != next && _client && _client->main) {
     cancelBrowserCapture(_client->main->GetIdentifier());
+    if (self.dismissVerification) self.dismissVerification(_client->main->GetIdentifier());
     NSResponder *responder = self.window.firstResponder;
     if ([responder isKindOfClass:NSView.class] &&
         [(NSView *)responder isDescendantOf:self])
@@ -1056,6 +1232,24 @@ void HGStopChromium(void (^finished)(void)) {
     // A cached browser can reattach after the workspace's selection callback.
     [self focusBrowser];
   }
+}
+- (NSString *)oktaSite {
+  return _client ? _client->activeIssuer(_client->main) : nil;
+}
+- (BOOL)fastPassBlocked {
+  NSString *site = self.oktaSite;
+  if (!site) return NO;
+  auto context = _client->main->GetHost()->GetRequestContext();
+  return context->GetContentSetting(site.UTF8String, site.UTF8String, CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK)
+         == CEF_CONTENT_SETTING_VALUE_BLOCK;
+}
+- (BOOL)resetFastPass {
+  NSString *site = self.oktaSite;
+  if (!site) return NO;
+  auto context = _client->main->GetHost()->GetRequestContext();
+  context->SetContentSetting(site.UTF8String, site.UTF8String,
+                             CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK, CEF_CONTENT_SETTING_VALUE_DEFAULT);
+  return !self.fastPassBlocked;
 }
 - (NSDictionary *)diagnostics {
   NSUInteger chromeWindows = 0;
@@ -1201,13 +1395,14 @@ void HGStopChromium(void (^finished)(void)) {
   _client->Poll(_client->main);
   return ticket;
 }
-- (NSInteger)unloadInspectionStatus:(NSUInteger)ticket {
+- (NSInteger)unloadInspectionStatus:(NSUInteger)ticket interruptedMain:(BOOL)interrupted {
   if (!ticket || !_client || !_client->main || self.hasPopup || _client->main->IsLoading() ||
       !_client->trustedDocument(_client->main)) return -1;
   auto &state = _client->inspections[_client->main->GetIdentifier()];
   if (state.ticket != ticket) return -1;
   if (state.stage != PaneClient::Inspection::ready) return 0;
-  return [state.snapshot[@"complete"] isEqual:@YES] && [state.snapshot[@"draft"] isEqual:@NO] &&
+  return [state.snapshot[interrupted ? @"childrenComplete" : @"complete"] isEqual:@YES] &&
+         [state.snapshot[@"draft"] isEqual:@NO] &&
          [state.snapshot[@"frames"] unsignedLongValue] == _client->main->GetFrameCount() ? 1 : -1;
 }
 - (void)pollDocuments {
@@ -1263,6 +1458,7 @@ void HGStopChromium(void (^finished)(void)) {
   if (_client && _client->main) _client->main->GetHost()->StopFinding(true);
   _lastQuery = nil;
 }
+- (void)stopLoading { if (_client && _client->main) _client->main->StopLoad(); }
 - (void)reloadIgnoringCache { if (_client && _client->main) _client->main->ReloadIgnoreCache(); }
 - (void)reload {
   if (_client && _client->main)

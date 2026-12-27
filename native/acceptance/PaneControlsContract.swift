@@ -83,8 +83,28 @@ import ScreenCaptureKit
       }
       return nil
     }
-    let target = window.attachedSheet ?? window
+    let target = window.attachedSheet?.attachedSheet ?? window.attachedSheet ?? window
     if let result = local(target) { return result }
+    // AppKit may omit a represented search field from the local sheet's AX
+    // descendants until the field editor takes focus. Check the native control
+    // itself, including its accessibility name and visibility.
+    if name == "add-search" || name == "switcher-search" {
+      func searchField(_ view: NSView) -> Control? {
+        if let field = view as? NSSearchField, !field.isHiddenOrHasHiddenAncestor,
+          !field.visibleRect.isEmpty, field.accessibilityIdentifier() == name,
+          let title = field.accessibilityLabel(), !title.isEmpty {
+          let frame = field.accessibilityFrame()
+          return Control(label: title, enabled: field.isEnabled,
+            center: CGPoint(x: frame.midX, y: NSScreen.screens[0].frame.maxY - frame.midY),
+            press: { field.window?.makeFirstResponder(field) })
+        }
+        for child in view.subviews {
+          if let result = searchField(child) { return result }
+        }
+        return nil
+      }
+      if let root = target.contentView, let result = searchField(root) { return result }
+    }
     throw LabError(
       "Missing accessible control " + name + ", window " + String(target.windowNumber)
         + ", key " + String(target.isKeyWindow) + ", visible " + String(target.isVisible)
@@ -120,6 +140,35 @@ import ScreenCaptureKit
     let button = try await control(id)
     button.press()
     try await settle()
+  }
+  // Only the two local alerts for the fictional Previous profile are eligible.
+  // Never send a system-wide key event or act on a provider or permission dialog.
+  private func loginAlert(_ trial: String) async throws {
+    try check(FileManager.default.fileExists(atPath: output.appendingPathComponent(".login-test").path),
+      "Expected disposable login fixture")
+    let forget = trial == "cancel-forget"
+    let message = forget ? "Forget Previous?" : "Open the previous profile in Calendar?"
+    let button = trial == "open-previous" ? "Open profile" : "Cancel"
+    let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
+      MainActor.assumeIsolated {
+        guard let root = NSApp.modalWindow?.contentView else { return }
+        var views = [root]
+        var titleMatches = false
+        var target: NSButton?
+        while let view = views.popLast() {
+          if let field = view as? NSTextField, field.stringValue == message { titleMatches = true }
+          if let item = view as? NSButton, item.title == button { target = item }
+          views.append(contentsOf: view.subviews)
+        }
+        guard titleMatches, let target, target.isEnabled else { return }
+        timer.invalidate()
+        target.performClick(nil)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .modalPanel)
+    defer { timer.invalidate() }
+    try await press(forget ? "Forget Previous, Google" : "add-to-workspace")
+    try check(!timer.isValid, "Expected an explicit choice in " + message)
   }
   private func click(_ id: String) async throws {
     try await activate()
@@ -179,16 +228,93 @@ import ScreenCaptureKit
       guard let action = try? String(contentsOf: input, encoding: .utf8) else { try await settle(30); continue }
       try FileManager.default.removeItem(at: input)
       let result: String
+      #if HANGAR_FIXTURE
+        if action == "simulate-late-x-result", let pane = lab.active,
+          pane.connection.id == "fixture-2", pane.connection.catalogId == "x",
+          let result = pane.page?.documentResult {
+          // CEF can report the response status when an interrupted frame
+          // finishes after an error. No new main document has committed.
+          result(200, "https://x.com/home")
+          try "delivered".write(to: response, atomically: true, encoding: .utf8)
+          continue
+        }
+        if action == "sign-in-window-state" {
+          let ready = window.isKeyWindow && window.isVisible && lab.active?.page?.window === window
+            && lab.active?.page?.isHiddenOrHasHiddenAncestor == false
+          try (ready ? "ready" : "inactive").write(to: response, atomically: true, encoding: .utf8)
+          continue
+        }
+        if action == "focus-test-sign-in", let parent = window as? SignInTestWindow {
+          parent.focusedForTest = true
+          try "focused".write(to: response, atomically: true, encoding: .utf8)
+          continue
+        }
+      #endif
       if action == "prepare" {
         window.setContentSize(CGSize(width: 990, height: 650))
         window.makeKeyAndOrderFront(nil)
         result = "Fixture window ready"
+      } else if action.hasPrefix("control ") {
+        if let hit = try? find(String(action.dropFirst("control ".count))) {
+          result = hit.enabled ? "enabled" : "disabled"
+        } else { result = "absent" }
+      } else if action.hasPrefix("activate ") {
+        try await press(String(action.dropFirst("activate ".count)))
+        result = "pressed"
+      } else if action.hasPrefix("capture ") {
+        let name = String(action.dropFirst("capture ".count))
+        guard name.allSatisfy({ $0.isLetter || $0 == "-" }) else { throw LabError("Invalid capture name") }
+        if ProcessInfo.processInfo.environment["RENDER_FIXTURE_SHEETS"] == "1" {
+          // Export only our SwiftUI test sheet. This needs no screen recording
+          // access and cannot include a browser surface or another app.
+          guard let content = window.attachedSheet?.contentView else { throw LabError("Missing fixture sheet") }
+          content.layoutSubtreeIfNeeded()
+          guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            throw LabError("Could not allocate a fixture image")
+          }
+          content.cacheDisplay(in: content.bounds, to: bitmap)
+          guard let data = bitmap.representation(using: .png, properties: [:]) else { throw LabError("Image export failed") }
+          try data.write(to: output.appendingPathComponent("workflow-" + name + ".png"))
+        } else {
+          try await capture(name, window: window.attachedSheet ?? window)
+        }
+        result = "saved"
+      } else if action == "sheet" {
+        result = window.attachedSheet != nil ? "open" : "closed"
+      } else if action == "settings-connections" {
+        lab.settingsSection = "Connections"
+        lab.settingsOpen = true
+        result = "requested"
+      } else if ["cancel-forget", "cancel-previous", "open-previous"].contains(action) {
+        try await loginAlert(action)
+        result = "chosen"
+      } else if action == "simulate-renderer-exit", let callback = lab.active?.page?.rendererStopped {
+        callback()
+        result = "simulated"
+      } else if action.hasPrefix("request-add ") {
+        lab.addConnection = ConnectionRequest(query: String(action.dropFirst("request-add ".count)))
+        result = "requested"
       } else if action.hasPrefix("switching ") {
         result = try SwitchingInput.perform(String(action.dropFirst("switching ".count)), window: window)
       } else if let prefix = ["page-click-", "command-click-", "middle-click-"].first(where: { action.hasPrefix($0) }),
         let pane = lab.sessions[String(action.dropFirst(prefix.count))],
         let page = pane.page, page.window === window {
         window.makeKeyAndOrderFront(nil)
+        // The socket acknowledges selection before SwiftUI has necessarily
+        // mounted and laid out a page coming back from the background.
+        func hitPage() -> Bool {
+          guard let root = window.contentView, !page.isHiddenOrHasHiddenAncestor,
+            !page.visibleRect.isEmpty else { return false }
+          let point = page.convert(CGPoint(x: page.bounds.midX, y: page.bounds.midY), to: root.superview)
+          guard let hit = root.hitTest(point) else { return false }
+          return hit === page || hit.isDescendant(of: page)
+        }
+        for _ in 0..<40 where !hitPage() { try await settle(50) }
+        guard hitPage() else {
+          throw LabError("Fixture click missed " + action + " " + pane.pageStatus.name
+            + " frame " + String(describing: page.frame) + " visible " + String(describing: page.visibleRect))
+        }
+        try await settle(80)
         sendClick(to: page, modified: prefix == "command-click-", middle: prefix == "middle-click-")
         result = "clicked"
       } else if action.hasPrefix("back-state-") {
@@ -260,11 +386,11 @@ import ScreenCaptureKit
     for _ in 0..<30 where pane.canGoBack { try await settle(60) }
     try check(!pane.canGoBack, "Previous page for " + id)
   }
-  private func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [])
+  private func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], in recipient: NSWindow? = nil)
     async throws
   {
-    try await activate()
-    let target = window.attachedSheet ?? window
+    if recipient == nil { try await activate() }
+    let target = recipient ?? window.attachedSheet ?? window
     let event = NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
@@ -321,7 +447,73 @@ import ScreenCaptureKit
       contentFilter: filter, configuration: config)
   }
 
+  // The list is taller and wider than the viewport. Check actual AppKit
+  // geometry at both ends, since an offscreen button can still accept AXPress.
+  private func checkConnectionList() async throws {
+    func frame(_ anchor: PlacementAnchor) -> CGRect {
+      guard let view = lab.placement.anchors.allObjects.first(where: {
+        $0.window === window && $0.anchor == anchor && !$0.isHiddenOrHasHiddenAncestor
+      }) else { return .null }
+      return view.convert(view.bounds, to: nil)
+    }
+    func visible(_ id: String) -> Bool {
+      // SwiftUI clips a list using layers. The underlying NSView can claim
+      // full visibility even when it is hundreds of points outside the rail.
+      let clipped = window.contentLayoutRect.intersection(frame(.rail)).intersection(frame(.item(id)))
+      return clipped.width > 20 && clipped.height > 20
+    }
+    window.setContentSize(CGSize(width: 760, height: 530))
+    try lab.apply(.toggleFolder(folder: "folder"))
+    for edge in ["left", "top", "right", "bottom"] {
+      try lab.apply(.edit(change: .setPreference(section: "appearance", key: "railPosition", valueJson: "\"\(edge)\"")))
+      for compact in [false, true] {
+        try lab.apply(.edit(change: .setPreference(section: "appearance", key: "compactRail", valueJson: compact ? "true" : "false")))
+        try await settle()
+        let selected = lab.profile.selected?.id ?? ""
+        try check(visible(selected), "Selection lost after moving to \(edge), compact \(compact). "
+          + "Viewport \(frame(.rail)), row \(frame(.item(selected)))")
+        var original: CGPoint?
+        for id in ["fixture-0", "fixture-28"] {
+          try lab.apply(.select(service: id))
+          try await settle()
+          let context = "\(edge), compact \(compact), \(id)"
+          guard let root = window.contentView else { throw LabError("Missing window " + context) }
+          try check(visible(id), "Selection offscreen \(context). Viewport \(frame(.rail)), row \(frame(.item(id)))")
+          try check(!visible(id == "fixture-0" ? "fixture-28" : "fixture-0"), "List did not overflow " + context)
+          let button = try await control("sidebar-add-connection")
+          let screenPoint = CGPoint(x: button.center.x, y: NSScreen.screens[0].frame.maxY - button.center.y)
+          let local = root.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+          try check(button.enabled && root.visibleRect.contains(local), "Add offscreen " + context)
+          if let original {
+            try check(hypot(button.center.x - original.x, button.center.y - original.y) <= 1, "Add moved " + context)
+          }
+          original = button.center
+        }
+        try await press("sidebar-add-connection")
+        _ = try await control("add-search")
+        try await press("Cancel")
+        try check(window.attachedSheet == nil && lab.profile.selected?.id == "fixture-28",
+          "Closing Add changed the selection on \(edge)")
+        try lab.apply(.toggleFolder(folder: "folder"))
+        try await settle()
+        try check(visible("folder") && !visible("fixture-28"), "Collapsed selection missing on \(edge)")
+        try lab.apply(.toggleFolder(folder: "folder"))
+        try await settle()
+        try check(visible("fixture-28"), "Opening the folder lost the selected connection on \(edge)")
+      }
+    }
+    try check(lab.action(forChord: "meta+n")?.id == "add-connection"
+      && lab.action(forChord: "meta+k")?.id == "palette", "Missing default connection shortcuts")
+    try lab.apply(.edit(change: .rebind(action: "add-connection", chord: "meta+k", previous: "palette")))
+    try check(lab.action(forChord: "meta+k")?.id == "add-connection"
+      && lab.action(forChord: "meta+n") == nil, "Reassigned shortcut opened the wrong command")
+    try lab.apply(.edit(change: .rebind(action: "add-connection", chord: "", previous: nil)))
+    try check(lab.action(forChord: "meta+k") == nil && lab.action(forChord: "meta+n") == nil,
+      "Clearing a custom binding restored a disabled shortcut")
+  }
+
   func run() async throws {
+    if mode == "sidebar" { try await checkConnectionList(); return }
     let activity = ProcessInfo.processInfo.beginActivity(
       options: [.userInitiated, .idleDisplaySleepDisabled],
       reason: "Verify the disposable Hangar window")
@@ -511,12 +703,35 @@ import ScreenCaptureKit
     let original = state
     guard let page = pop.popout(child), let work = lab.active?.page else { throw LabError("Missing focused browser") }
     let zoom = work.pageZoom
-    lab.performAction("zoom-in")
-    try await settle(350)
+    // Test both native paths. A menu command uses the key window, while
+    // a keyboard event carries an explicit target window to the shortcut monitor.
+    let windowKeys = ProcessInfo.processInfo.environment["PANE_CONTROLS_WINDOW_KEYS"] == "1"
+    // CEF applies zoom asynchronously. Wait for the document itself to report
+    // its computed style to the local page server before resetting or closing.
+    func waitForScale(_ value: String) async throws {
+      let file = output.appendingPathComponent(mode + "-popout-scale")
+      for _ in 0..<60 {
+        if (try? String(contentsOf: file, encoding: .utf8)) == value { return }
+        try await settle(100)
+      }
+      throw LabError("Pop-out did not report zoom " + value)
+    }
+    try await waitForScale("1")
+    if windowKeys {
+      try await key(24, "=", .command, in: child)
+    } else {
+      for _ in 0..<20 where NSApp.keyWindow !== child { try await settle(100) }
+      try check(NSApp.keyWindow === child, "Pop-out needs desktop focus for menu commands")
+      lab.performAction("zoom-in")
+    }
+    try await waitForScale("1.1")
     try check(page.pageZoom > 1 && work.pageZoom == zoom, "Zoom escaped the pop-out")
-    lab.performAction("zoom-reset")
-    try await settle(350)
-    lab.performAction("close-pane")
+    if windowKeys { try await key(29, "0", .command, in: child) }
+    else { lab.performAction("zoom-reset") }
+    try await waitForScale("1")
+    try check(page.pageZoom == 1 && work.pageZoom == zoom, "Reset Zoom escaped the pop-out")
+    if windowKeys { try await key(13, "w", .command, in: child) }
+    else { lab.performAction("close-pane") }
     try await settle()
     try check(!child.isVisible && state == original, "Closing pop-out changed the workspace")
   }

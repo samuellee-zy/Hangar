@@ -1,4 +1,4 @@
-/** Portable contracts: no Node, Electron, DOM, credentials or presentation dependencies. */
+/** Portable contracts: no Node, DOM, credentials or presentation dependencies. */
 export type ExecutionTarget = 'desktop' | 'ios' | 'android' | 'headless';
 export interface Capability { id: string; version: number }
 export interface ConnectorManifest {

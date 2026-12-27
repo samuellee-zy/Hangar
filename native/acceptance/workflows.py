@@ -53,6 +53,8 @@ class Pages(BaseHTTPRequestHandler):
             self.send_header('Location', target)
             self.end_headers()
             return
+        if host == "accounts.google.com" and path == "/fixture-sign-in":
+            self.server.events["request-signin", "1"] += 1
         data = PAGES
         if path.startswith('/fixture/event/'):
             event, ok = path.split('/')[-2:]
@@ -148,7 +150,8 @@ def setup(app, home, server, google_accounts, teams_accounts, capture=False, cha
     return directory
 
 
-def run(app, baseline=False, google_accounts=2, teams_accounts=2, in_process=False, chat_files=False):
+def run(app, baseline=False, google_accounts=2, teams_accounts=2, in_process=False, chat_files=False,
+        sign_in_only=False, verify_store="A"):
     with temporary_home(False) as home, FixtureServer(('127.0.0.1',0), Pages) as server:
         server.commands = {}
         server.events = collections.Counter()
@@ -197,7 +200,7 @@ def run(app, baseline=False, google_accounts=2, teams_accounts=2, in_process=Fal
             packet(sock, dict(type='show-window'))
             count = seen('armed')
             command(page, action)
-            wait(lambda: seen('armed') > count, proc, 'fixture button focus')
+            wait(lambda: seen('armed') > count, proc, page + ' ' + action + ' fixture button focus')
             if in_process:
                 prefix = {'modified':'command-click-', 'middle':'middle-click-'}.get(action, 'page-click-')
                 input_action(prefix + service)
@@ -209,6 +212,16 @@ def run(app, baseline=False, google_accounts=2, teams_accounts=2, in_process=Fal
             wait(lambda: seen('ready-drive-A') and seen('ready-slack'), proc, 'synthetic HTTPS pages', seconds=12)
             print(('AppKit fixture' if in_process else 'Signed release') + ' loaded local Drive and Slack pages', flush=True)
             if in_process: input_action('prepare')
+            if sign_in_only:
+                packet(sock, dict(type='focus-service', serviceId='fixture-6'))
+                wait(lambda: seen('ready-teams'), proc, 'switch away from Drive')
+                click(0, 'drive-A', 'signin')
+                wait(lambda: seen('pressed-signin'),proc,'Drive link after returning',seconds=8)
+                wait(lambda:seen('access-prompt-A'),proc,'account verification stayed in the first Google profile',seconds=12)
+                assert not seen('access-prompt-B')
+                assert not (home/'browser-handoff').exists(), 'Account verification left the app'
+                print('Account verification stayed in the fixture browser', flush=True)
+                return
             if chat_files:
                 click(2,'slack','history')
                 wait(lambda:seen('pushed-slack'),proc,'Slack fixture in place')
@@ -257,9 +270,14 @@ def run(app, baseline=False, google_accounts=2, teams_accounts=2, in_process=Fal
                 time.sleep(.35)
                 assert record.read_text().splitlines() == expected, 'duplicate handoff'
                 assert input_action('forms') == '0'
-                click(0,'drive-A','signin')
-                wait(lambda:seen('access-prompt'),proc,'account verification stayed in Hangar')
+                # Drive A returns to a pane previously occupied by Teams. Drive B
+                # stays visible throughout. Check which store reaches verification.
+                click(0 if verify_store == 'A' else 3, 'drive-' + verify_store, 'signin')
+                wait(lambda: seen('pressed-signin'), proc, 'Drive sign-in link activation', seconds=8)
+                wait(lambda:seen('access-prompt-' + verify_store),proc,'account verification used the selected Google profile')
+                assert not seen('access-prompt-' + ('B' if verify_store == 'A' else 'A'))
                 assert record.read_text().splitlines() == expected
+                print('Account verification stayed in profile', verify_store, 'after 22 handoffs', flush=True)
                 return
             if not teams_accounts:
                 click(2,'slack','invite')
@@ -414,9 +432,20 @@ if __name__ == '__main__':
     parser.add_argument('--baseline',action='store_true')
     parser.add_argument('--in-process', action='store_true', help='Use the AppKit placement contract bundle for input')
     parser.add_argument('--chat-files', action='store_true', help='Verify disposable chat document handoffs with the AppKit driver')
+    parser.add_argument('--account-window', action='store_true', help='Isolate the provider sign-in popup check')
+    parser.add_argument('--verify-store', choices=['A','B'], default='A',
+                        help='After the file checks, verify the reattached (A) or continuously visible (B) Drive account')
+    parser.add_argument('--invite-variants', action='store_true', help='Test invites with one sleeping account and no Teams account')
     args = parser.parse_args()
+    if args.invite_variants:
+        for count in (1, 0):
+            run(BUILD/'placement-contract/Hangar.app', google_accounts=1, teams_accounts=count, in_process=True)
+        raise SystemExit(0)
+    if args.account_window:
+        run(BUILD/'placement-contract/Hangar.app', in_process=True, chat_files=True, sign_in_only=True)
+        raise SystemExit(0)
     if args.chat_files:
-        run(BUILD/'placement-contract/Hangar.app', in_process=True, chat_files=True)
+        run(BUILD/'placement-contract/Hangar.app', in_process=True, chat_files=True, verify_store=args.verify_store)
         raise SystemExit(0)
     app = BUILD/'placement-contract/Hangar.app' if args.in_process else args.app.resolve()
     run(app, args.baseline, in_process=args.in_process)

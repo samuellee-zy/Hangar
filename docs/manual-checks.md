@@ -1,90 +1,31 @@
-# Checks only a real page can prove
+# Manual checks on a Mac
 
-The tests drive fixture pages shaped like each service's. They can't sign in to WhatsApp, join a
-Teams call or run a Shortcut, so the rules below are written from the services' markup as best it
-can be read, and are confirmed here. Go through this list in the installed app after a release
-that touches them.
+Use disposable accounts for destructive checks and test calls. Record the app version, Mac version, test ID, outcome and elapsed time. Keep passwords, verification codes, private URLs, account names and message bodies out of reports. The [automated results](native/connection-readiness.md) cover different questions from a successful real-account session.
 
-Each check says what to do, and where to read the result: a line in Settings, a line in the log
-(**Help → Show the log file**), or the control socket. A check that fails usually means a rule to
-adjust, in `src/shared/catalog.ts`, not a code change.
+## Everyday accounts
 
-To watch the control socket, in a terminal:
+| Try | Confirm |
+| --- | --- |
+| Search for **X**, **Twitter** and **x.com** using ⌘N and ⌘K | All reach the built-in X entry. Recover from a network error and finish a sign-in challenge on the provider’s own page. Reopen the existing connection without creating a duplicate. |
+| Continue beyond the X sign-in form on a disposable account | If a Bluetooth prompt appears, try declining and using another method. Separately try a nearby-device passkey where available. Hangar should stay open on sign-in, cancellation and retry. Verify the intended identity after restart. |
+| Play a regular and quoted X video, then a post with multiple clips | Choose **Play in Hangar**. Confirm the correct clip, mute, pause, seek, fullscreen, Done and Escape. The same post and any draft stay in place. An unavailable source or separate proxy gives an explanation. |
+| Verify Gmail through a Google Workspace identity provider | Check the provider hostname. Complete verification in Hangar, then open Calendar on the same profile. Check an independent second login, cancellation, retries and a managed-browser requirement. No callback should open in a different browser. |
+| Use Okta Verify on the same Mac | Start with Verify open, then with it quit. Check the exact organization hostname. Test the local access prompt and **Open Okta Verify** separately. Cancel, retry, close the temporary sign-in window and check that navigating away cancels a pending request. Only approve a challenge you initiated. |
+| Recover a blocked FastPass prompt | Use **Reset FastPass permission** on the affected tenant. Check that the site asks again and the other profile is unchanged. Verify that missing Verify, an expired challenge and a policy requiring a managed browser offer a safe way to continue. |
+| Add Gmail and Calendar using one profile, then add another Gmail using **New profile** | The first two use the intended identity. The second Gmail remains separate after wake and restart. |
+| Remove the last app for a test login, retain the profile, then choose **Use…** | Only compatible apps are offered. Review an older login before relying on its label. Forgetting the test profile must leave unrelated logins intact. |
+| Join a test call using Teams, Meet or a Slack huddle | Check account choice, pop-out, camera and microphone denial, permission reset, audio, return to call and hang-up. No call should move to a different account. |
+| Pair a test phone in WhatsApp or Messages | Verify continuity after restart and sign-out. Check linked-device management from the phone. |
+| Approve and revoke optional Gmail or Slack access | The affected account reports the missing grant. Other accounts continue working. Check read and write scopes independently. |
+| Open a file, form, outside link and direct product link | Verify the configured routing rule. A URL with more than one possible account should ask when necessary. |
+| Paste a custom domain, URL with a path, malformed address and unsafe scheme | The result must be clear. Check the host and account before confirming. |
 
-```bash
-nc -U ~/Library/Application\ Support/Hangar/control.sock
-```
+## Mac behavior
 
-It prints the state on connecting and again on every change. A service's `id` in that output is
-what a command names.
+- Navigate Add Connection, Settings, the switcher and a four-pane layout using only the keyboard. Verify Escape, focus restoration and site-owned shortcuts. Repeat with VoiceOver, Reduce Motion, increased contrast and light and dark appearance.
+- Wake a sleeping pane, minimize the window, switch workspace and quit with an unsent test draft. Check which operations preserve the draft and which require saving it first.
+- Compare website unread changes with the sidebar, Dock, activity list and notifications. Test mute, badge-only, scheduled quiet hours, Web Push and expired credentials separately.
+- Disconnect the network, restore it, lock and wake the Mac, and leave the daily mix open for a working day. Check resource use, session expiry and recovery after a browser process exits.
+- Rehearse installation and rollback on disposable copies. Check signature, version, profile recovery, website data and login behavior before changing the daily installation.
 
-## Unread counts
-
-| Check | Do | Read |
-|---|---|---|
-| **WhatsApp counts messages** | Leave a few chats unread, one with several messages. | The tile shows the total of the green badges in WhatsApp's chat list, not the number of chats. **Settings → Notifications → Unread badges** says "Read N from the page". |
-| **WhatsApp loads** | Add WhatsApp, or reload it. | The chat list, not a page asking you to update your browser. |
-| **Outlook, Teams, Slack, Google Chat** | Leave something unread in each, then read it. | Each one's line under **Unread badges** names where its count came from, and the tile goes up and back down with it. |
-
-## Calls
-
-In a call in Teams, Google Meet, or a Slack huddle, with `nc -U` running:
-
-| Check | Do | Read |
-|---|---|---|
-| **The call is seen** | Join. | Within two seconds the service has `"meeting":{"inCall":true,…}`. It goes away when you leave. |
-| **Each control reads** | Toggle mute, camera, share and raise-hand in the page. | Each value follows: `true` for muted, camera on, sharing, hand raised. `null` means the button's label wasn't recognised. That's expected in a language other than English, and worth a line in the catalog in English. |
-| **Each control presses** | Send the line below with `control` set to each of `mute`, `video`, `share`, `hand`. | The page does it. `share` opens the screen picker; it goes no further without you. |
-| **A press on an unknown state is refused** | With a control reading `null`, send it with `"want":true`. | Nothing happens, and the log says `[meeting] … state unknown — not pressed`. |
-
-```json
-{"type":"command","command":{"type":"meeting-control","serviceId":"<id>","control":"mute","want":null}}
-```
-
-`"want":null` just presses. `true` or `false` presses only if the control isn't already that way.
-`leave` ends the call, so try it last.
-
-**A Slack huddle,** on its own:
-- Start one. The huddle window opens, and the others can hear you.
-- Share your screen from the huddle. The picker opens, and what you choose is shared.
-- Click a link someone posted in the huddle's chat. It opens in your browser, or in the service
-  it belongs to if **Open links in your services** is on, and the huddle stays up.
-- The log has no `[nav] Slack: a blank window opened by … — closed` line for the huddle itself.
-  That line is for a window something other than Slack tried to open.
-
-**Staying in the call:**
-- In a huddle, show another service in Slack's pane, wait out **Hibernate after**, then choose
-  **Sleep background services**. The huddle stays up, and the log says `[sleep] kept …: in a call`.
-- Put Slack to sleep from its tile's menu, and pop it out. Each asks first, and Cancel leaves the
-  call up.
-- Quit with ⌘Q. It asks "Slack is in a call. Quit Hangar?", even with **Confirm before quitting**
-  off.
-- Play something in a service that isn't in a pane, then **Sleep background services**. It keeps
-  playing.
-
-## Signing in
-
-| Check | Do | Read |
-|---|---|---|
-| **Slack through Google** | Sign out of Slack, then **Sign in with Google IDP**. | Google's sign-in opens in the Slack pane, not the browser, and hands back to Slack. |
-| **Gmail, Calendar and the rest, to the end** | Sign in to a Google service from signed out. | It lands on the service in the pane by itself: no Chrome tab, and no reload needed. The log has no `accounts.google.co.uk not on allowlist` line. |
-| **A provider Hangar doesn't list** | Sign in to a service through your company's Okta, OneLogin or similar. | The pane asks "Sign in to … through …?". **Allow … and continue** goes on to the provider's sign-in, in the pane. The log says `[nav] …: … is a sign-in step not on the allowlist`. |
-
-## Downloads
-
-| Check | Do | Read |
-|---|---|---|
-| **A file from a chat says so** | Download a file someone sent you in Slack, Messenger and WhatsApp. | A banner, "Downloaded report.pdf — From Slack. Click to show it in Finder.", and clicking it shows the file in Finder. The Downloads stack bounces in the Dock, if it's there and the file went to Downloads. The log says `[download] Slack: report.pdf — completed`. |
-| **Progress** | Download something large. | A progress bar on Hangar's Dock icon, gone when it's done. |
-
-No banner, but the file and the log line are there: macOS isn't showing Hangar's notifications. Check
-**System Settings → Notifications → Hangar**.
-
-## Links and the window
-
-| Check | Do | Read |
-|---|---|---|
-| **A link from Shortcuts** | Make a shortcut with **Open URLs** and `hangar://open/Slack`, and run it. Only the installed app is registered for `hangar://`. | Hangar comes forward on Slack. |
-| **A link with the window closed** | Close the window with ⌘W, then run one with `hangar://dnd/on`. | No window opens, and `nc -U` shows `"dnd":true`. |
-| **Double-clicking the title bar** | Double-click the strip above the panes. | The window zooms, or minimises, as **System Settings → Desktop & Dock → Double-click a window's title bar** says. |
-| **Full screen** | Enter full screen. | The rail starts at the top. No gap is left where the traffic lights were. |
+[Checks by app](native/connection-results.html) · [Shortcut and control inventory](native/parity.md) · [Release gates](native/release-readiness.md)

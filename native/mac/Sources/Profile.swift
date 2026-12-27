@@ -30,6 +30,7 @@ struct StoredWorkspace: Codable {
 @MainActor
 final class Profile: ObservableObject {
   let directory: URL
+  let connectionCatalog: ConnectionCatalog?
   private let file: URL
   private let lock: Int32
   private(set) var core: Workspace
@@ -54,6 +55,7 @@ final class Profile: ObservableObject {
     }
     lock = fd
     let catalog = try bundledText("catalog", "json")
+    connectionCatalog = try? ConnectionCatalog(catalog)
     var savedWorkspace: String?
     if fm.fileExists(atPath: file.path) {
       let stored = try JSONDecoder().decode(StoredWorkspace.self, from: Data(contentsOf: file))
@@ -89,15 +91,13 @@ final class Profile: ObservableObject {
       ?? state.rail.flatMap(\.services).first
     return state.connections.first { $0.id == service }
   }
-  func icon(for service: String) -> NSImage? {
-    if let key = icons[service], key.count == 64, key.allSatisfy(\.isHexDigit),
+  func icon(for c: BrowserConnection) -> NSImage? {
+    if let key = icons[c.id], key.count == 64, key.allSatisfy(\.isHexDigit),
       let image = NSImage(contentsOf: directory.appendingPathComponent("icons/" + key + ".png"))
     {
       return image
     }
-    guard let c = state.connections.first(where: { $0.id == service }), c.icon.isEmpty else {
-      return nil
-    }
+    guard c.icon.isEmpty else { return nil }
     return NSImage(contentsOf: faviconURL(c))
   }
   private func faviconURL(_ c: BrowserConnection) -> URL {
@@ -146,11 +146,32 @@ final class Profile: ObservableObject {
     try JSONEncoder().encode(Array(Set(try scheduledStores(at: file)).union(ids))).write(
       to: file, options: .atomic)
   }
+  var savedLogins: [SavedLogin] {
+    core.savedLogins().filter { !$0.recovery || existingStore($0.storeId) }
+  }
+  var savedLoginOptions: [SavedLoginOption] {
+    SavedLoginOption.options(savedLogins, alongside: state.accounts)
+  }
+  private func existingStore(_ store: String) -> Bool {
+    guard let id = UUID(uuidString: store) else { return false }
+    let url = directory.appendingPathComponent("Chromium").appendingPathComponent(id.uuidString.lowercased())
+    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+    return values?.isDirectory == true && values?.isSymbolicLink == false
+      && url.standardizedFileURL.path == url.resolvingSymlinksInPath().standardizedFileURL.path
+  }
+  func forgetLogin(_ login: SavedLogin) throws {
+    guard let id = UUID(uuidString: login.storeId) else { throw LabError("Invalid website profile.") }
+    let command = WorkspaceCommand.forgetLogin(storeId: login.storeId)
+    let next = try core.applying(command: command)
+    // A failed commit leaves the profile protected at startup.
+    try scheduleStoreReset([id], onlyIfUnused: true)
+    try apply(command, prepared: next)
+  }
   func orphanStores() throws -> [UUID] {
     let fm = FileManager.default
     let root = directory.appendingPathComponent("Chromium")
     guard fm.fileExists(atPath: root.path) else { return [] }
-    let live = Set(state.connections.compactMap { UUID(uuidString: $0.storeId) })
+    let live = Set(core.protectedStores().compactMap(UUID.init(uuidString:)))
     return try fm.contentsOfDirectory(atPath: root.path).compactMap(UUID.init(uuidString:)).filter {
       !live.contains($0)
     }
@@ -182,7 +203,7 @@ final class Profile: ObservableObject {
     defer { try? handle.close() }
     let copy = try handle.read(upToCount: 32 * 1024 * 1024 + 1) ?? Data()
     guard copy.count <= 32 * 1024 * 1024, let json = String(data: copy, encoding: .utf8) else {
-      throw LabError("Choose an Electron workspace JSON file under 32 MB.")
+      throw LabError("Choose a Hangar workspace JSON file under 32 MB.")
     }
     let next = try core.importConfig(configJson: json)
     let importedState = try next.snapshot()

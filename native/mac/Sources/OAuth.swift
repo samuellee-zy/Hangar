@@ -21,6 +21,7 @@ final class OAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
   private let state = nonce()
   let verifier = nonce()
   var requestWriting = false
+  var needsConsent = false
 
   func authorize(slack: Bool, clientId: String) async throws -> (String, String) {
     try Task.checkCancellation()
@@ -93,7 +94,7 @@ final class OAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
     }
   }
 
-  private func loginURL(slack: Bool, clientId: String, redirect: String) -> URL {
+  func loginURL(slack: Bool, clientId: String, redirect: String) -> URL {
     var url = URLComponents(
       string: slack
         ? "https://slack.com/oauth/v2/authorize" : "https://accounts.google.com/o/oauth2/v2/auth")!
@@ -108,12 +109,13 @@ final class OAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
         + (requestWriting ? ",im:write,mpim:write,chat:write" : "")
     } else {
       params["scope"] = "https://www.googleapis.com/auth/gmail.readonly"
-      params["prompt"] = "select_account"
+      params["access_type"] = "offline"
+      params["prompt"] = needsConsent ? "select_account consent" : "select_account"
     }
     url.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
     return url.url!
   }
-  private func code(url: URL, redirect: String) -> Result<(String, String), Error>? {
+  func code(url: URL, redirect: String) -> Result<(String, String), Error>? {
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
     let items = parts.queryItems ?? []
     parts.query = nil
@@ -156,7 +158,7 @@ final class OAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
         let status = reply == nil ? "400 Bad Request" : "200 OK"
         let response =
           "HTTP/1.1 " + status
-          + "\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Hangar Native Lab."
+          + "\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Hangar."
         socket.send(
           content: Data(response.utf8),
           completion: .contentProcessed { _ in

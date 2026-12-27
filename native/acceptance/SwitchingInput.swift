@@ -12,6 +12,8 @@ import ApplicationServices
 
   static func keys(_ action: String) -> [Key]? {
     switch action {
+    case "add": return [Key(code: 45, characters: "n", flags: .command)]
+    case "all": return [Key(code: 0, characters: "a", flags: .command)]
     case "open": return [Key(code: 40, characters: "k", flags: .command)]
     case "previous": return [Key(code: 48, characters: "\t", flags: .control)]
     case "daily": return [Key(code: 18, characters: "1", flags: [.command, .option])]

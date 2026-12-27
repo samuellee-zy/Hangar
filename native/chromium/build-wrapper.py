@@ -6,7 +6,8 @@ import re
 import subprocess
 import sys
 
-sdk, output = map(lambda p: Path(p).resolve(), sys.argv[1:])
+sdk, output = map(lambda p: Path(p).resolve(), sys.argv[1:3])
+api = int(sys.argv[3])
 source_dir = sdk / "libcef_dll"
 output.mkdir(parents=True, exist_ok=True)
 manifest = (source_dir / "CMakeLists.txt").read_text()
@@ -20,7 +21,7 @@ def compile_unit(source):
     obj = output / (source.stem + ".o")
     if not obj.exists() or obj.stat().st_mtime < source.stat().st_mtime:
         subprocess.run([compiler, "-arch", "arm64", "-mmacosx-version-min=26.0", "-std=c++20",
-                        "-DNDEBUG", "-DWRAPPING_CEF_SHARED", "-DCEF_API_VERSION=15800",
+                        "-DNDEBUG", "-DWRAPPING_CEF_SHARED", f"-DCEF_API_VERSION={api}",
                         "-fno-exceptions", "-fno-rtti", "-O1", "-I", str(sdk), "-c", str(source), "-o", str(obj)], check=True)
     return obj
 

@@ -1,14 +1,6 @@
 import type { Conversation, ConversationRule } from '@shared/types';
 
-/**
- * Who's waiting on you in a chat service — its conversation list, read from its own UI — for the
- * control socket (and so a Stream Deck's Chats screen). The same split as unread (#90) and
- * meetings (#115): the page-side probe only collects strings, and deciding what they mean is here,
- * where a test can reach it. Probed and clicked in an isolated world from main
- * (main/features/conversation-bridge.ts), so the page's scripts can't see or answer for it.
- */
-
-/** A page can't hand main an unbounded list or string. */
+// Keep the amount of untrusted page content crossing the browser boundary bounded.
 export const MAX_ROWS = 80;
 export const MAX_CONVERSATIONS = 30;
 const MAX_NAME = 120;

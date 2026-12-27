@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 //
-// Whether a browser will accept the catalog's unread selectors, which is a question only a browser
-// can answer — hence the one file in `tests/shared` that asks for a DOM.
+// Check the catalog's unread selectors with a DOM.
 //
 // It matters because the failure is silent in both directions. A selector that throws is caught
 // page-side and reported as "no information", so a typo'd rule is indistinguishable from a service

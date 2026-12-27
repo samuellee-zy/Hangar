@@ -42,10 +42,11 @@ final class Lab: ObservableObject {
   @Published var problem: String?
   private var linkTimes: [Date] = []
   var keyboardMonitor: Any?
-  @Published var commands: [NativeAction] = []
+  let commands = NativeAction.available
   var reopenWorkspace: (() -> Void)?
   private var backgroundTicks: Task<Void, Never>?
   @Published var settingsSection = "Appearance"
+  @Published var addConnection: ConnectionRequest? { willSet { rememberInitiator(newValue != nil) } }
   @Published var settingsOpen = false { willSet { rememberInitiator(newValue) } }
   @Published var chatsOpen = false { willSet { rememberInitiator(newValue) } }
   @Published var activityOpen = false { willSet { rememberInitiator(newValue) } }
@@ -99,6 +100,8 @@ final class Lab: ObservableObject {
           try selectService(service, newPane: false, workspace: workspace)
           focusPage()
         } catch { problem = error.localizedDescription }
+      case .add(let query):
+        addConnection = ConnectionRequest(query: query)
       case .command(let id):
         performAction(id)
         #if NATIVE_RELEASE
@@ -179,7 +182,7 @@ final class Lab: ObservableObject {
       }
     } catch { problem = error.localizedDescription }
   }
-  func command(_ command: WorkspaceCommand) {
+  func command(_ command: WorkspaceCommand, forgetWebsite: Bool = false) {
     if case .edit(.removeService(let id)) = command {
       Task {
         do {
@@ -189,7 +192,18 @@ final class Lab: ObservableObject {
           guard original === profile.core, sessions[id] === pane else {
             throw LabError("The workspace changed. Try removing the connection again.")
           }
-          try apply(command)
+          var next = try original.applying(command: command)
+          if forgetWebsite, let removed = profile.state.connections.first(where: { $0.id == id }),
+            let store = UUID(uuidString: removed.storeId) {
+            guard try !next.snapshot().connections.contains(where: { $0.storeId == removed.storeId }) else {
+              throw LabError("Another connection still uses this login.")
+            }
+            if next.savedLogins().contains(where: { $0.storeId == removed.storeId }) {
+              next = try next.applying(command: .forgetLogin(storeId: removed.storeId))
+            }
+            try profile.scheduleStoreReset([store], onlyIfUnused: true)
+          }
+          try apply(command, prepared: next)
         } catch { problem = error.localizedDescription }
       }
       return
@@ -208,6 +222,11 @@ final class Lab: ObservableObject {
       lifecycle.forget(id)
       sessions.removeValue(forKey: id)?.dispose()
       connector.forget(id)
+      if let removed = before.connections.first(where: { $0.id == id }),
+        !profile.state.connections.contains(where: { connector.key($0) == connector.key(removed) }) {
+        connector.releaseStore(removed)
+      }
+      if active?.connection.id == id { active = nil; connector.cancel(); connectorOpen = false }
       recent.removeAll { $0 == id }
     }
     switch command {
@@ -307,7 +326,7 @@ final class Lab: ObservableObject {
         #if NATIVE_RELEASE
           if self.muse.wantsFocus { return false }
         #endif
-        return self.profile.selected?.id == id && !self.settingsOpen && !self.chatsOpen
+        return self.profile.selected?.id == id && !self.settingsOpen && self.addConnection == nil && !self.chatsOpen
           && !self.palette && !self.activityOpen && !self.connectorOpen && self.splitTarget == nil
       }
       pane.receivedFocus = { [weak self] in
@@ -421,6 +440,20 @@ final class Lab: ObservableObject {
       ]
       #if CEF_COMPARISON
         if let pane = sessions[c.id] {
+          value["pageState"] = pane.pageStatus.name
+          value["responseCode"] = pane.responseCode
+          #if HANGAR_FIXTURE
+            value["host"] = pane.location
+            value["refusedHost"] = pane.lastRefusedHost
+            value["commits"] = pane.documentStarts
+            value["replies"] = pane.documentReplies
+            value["sleepAttempts"] = pane.sleepAttempts
+            value["loading"] = pane.busy
+            value["publicPage"] = pane.anonymousPageIndicator
+            value["verification"] = pane.verificationEvents
+            value["oktaSignIn"] = pane.verifyingWithOkta
+            value["fastPassBlocked"] = pane.fastPassBlocked
+          #endif
           if let meeting = pane.meeting { value["meeting"] = meeting }
           if !pane.conversations.isEmpty { value["conversations"] = pane.conversations }
         }
@@ -512,6 +545,9 @@ final class Lab: ObservableObject {
     }
   }
   func showWindow() {
+    #if HANGAR_FIXTURE
+      if ProcessInfo.processInfo.environment["HANGAR_BACKGROUND_FIXTURE"] == "1" { return }
+    #endif
     NSApp.activate(ignoringOtherApps: true)
     if let window = NSApp.windows.first(where: {
       $0.identifier?.rawValue == "workspace" || $0.title == labName
@@ -649,7 +685,7 @@ final class Lab: ObservableObject {
 
   func importWorkspace() {
     let panel = NSOpenPanel()
-    panel.title = "Import a copy of an Electron workspace"
+    panel.title = "Import a Hangar workspace"
     panel.allowedContentTypes = [.json]
     guard panel.runModal() == .OK, let file = panel.url else { return }
     Task {
@@ -683,7 +719,7 @@ final class Lab: ObservableObject {
     }
   }
   func focusPage() {
-    guard !chatsOpen, !settingsOpen, !activityOpen, !studies, !palette, !connectorOpen, splitTarget == nil,
+    guard addConnection == nil, !chatsOpen, !settingsOpen, !activityOpen, !studies, !palette, !connectorOpen, splitTarget == nil,
       active?.page?.window?.isKeyWindow == true, active?.page?.window?.attachedSheet == nil
     else { return }
     #if NATIVE_RELEASE
@@ -783,13 +819,6 @@ struct LabView: View {
   private var horizontal: Bool { railEdge == .top || railEdge == .bottom }
   private var singlePane: Bool { profile.state.panes.count == 1 || profile.state.maximised }
 
-  @ViewBuilder private func serviceGlyph(_ c: BrowserConnection) -> some View {
-    if let image = profile.icon(for: c.id) {
-      Image(nsImage: image).resizable().scaledToFit().frame(width: 20, height: 20)
-    } else {
-      ServiceIcon(slug: c.icon)
-    }
-  }
   private var compactDensity: Bool {
     profile.preference("appearance", "density", fallback: "comfortable") == "compact"
   }
@@ -801,172 +830,110 @@ struct LabView: View {
     return profile.state.rail.first { $0.collapsed && $0.services.contains(id) }?.id ?? id
   }
 
-  private func railLabel(_ connection: BrowserConnection, _ identity: RailIdentity?) -> some View {
-    ViewThatFits(in: .horizontal) {
-      Text(identity?.label ?? connection.name).fixedSize()
-      Text(identity?.mark ?? connection.initials).lineLimit(1)
-    }
-  }
-
-  private func railButtonWidth(compact: Bool) -> CGFloat? {
-    guard horizontal else { return nil }
-    if !compact { return compactDensity ? 132 : 148 }
-    if showRailLabels { return 104 }
-    return compactDensity ? 34 : 40
-  }
-
-  private func serviceButton(_ c: BrowserConnection, accountMark: RailIdentity?) -> some View {
-    let compact = profile.state.compact
-    let count = connector.counts[c.id] ?? 0
-    let playing = lab.sessions[c.id]?.playing == true
-    let horizontalLabel = horizontal && (showRailLabels || accountMark != nil)
-    let accountLabel = accountMark?.label ?? c.accountLabel
-    let identity = c.name + " · " + accountLabel
-    let status = [count > 0 ? "\(count) unread" : nil, c.muted ? "Muted" : nil, playing ? "Playing" : nil]
-      .compactMap { $0 }.joined(separator: ", ")
-    return Button {
-      lab.command(.select(service: c.id))
+  private func folderButton(_ item: RailGroup, name: String, selection: String?, dense: Bool) -> some View {
+    Button {
+      lab.command(.toggleFolder(folder: item.id))
     } label: {
-      HStack(spacing: compact ? 4 : 8) {
-        VStack(spacing: 1) {
-          serviceGlyph(c)
-            .railIconAnchor(selected: railSelection == c.id)
-            .overlay(alignment: .topTrailing) {
-              if count > 0 {
-                Text(count > 99 ? "99+" : String(count))
-                  .font(.system(size: 8, weight: .bold).monospacedDigit())
-                  .padding(.horizontal, 2).background(WorkspaceStyle.panel, in: Capsule())
-                  .fixedSize().offset(x: 8, y: -3)
-              }
-            }
-            .overlay(alignment: .bottomLeading) {
-              if c.muted || playing {
-                Image(systemName: c.muted ? "speaker.slash.fill" : "waveform")
-                  .font(.system(size: 9)).background(WorkspaceStyle.panel, in: Circle())
-                  .offset(x: -4, y: 2)
-              }
-            }
-          if compact && !horizontal && (showRailLabels || accountMark != nil) {
-            railLabel(c, accountMark).font(.system(size: 10, weight: .medium)).foregroundStyle(WorkspaceStyle.detail)
-              .lineLimit(1).truncationMode(.middle)
-          }
-        }.frame(width: compact && !horizontal ? 40 : 28)
-        if !compact {
-          VStack(alignment: .leading, spacing: 1) {
-            Text(c.name).font(.callout.weight(.medium))
-            Text(accountLabel).font(.caption).foregroundStyle(WorkspaceStyle.detail)
-          }.lineLimit(1)
-        } else if horizontalLabel {
-          railLabel(c, accountMark).font(.caption).lineLimit(1)
+      let total = item.services.reduce(0) { $0 + (connector.counts[$1] ?? 0) }
+      HStack(spacing: 6) {
+        Image(systemName: item.collapsed ? "folder" : "folder.fill")
+          .railIconAnchor(selected: selection == item.id)
+        if !profile.state.compact { Text(name).lineLimit(1) }
+      }
+      .overlay(alignment: .topTrailing) {
+        if total > 0 {
+          Text(total > 99 ? "99+" : String(total)).font(.system(size: 8, weight: .bold))
+            .padding(.horizontal, 2).background(WorkspaceStyle.panel, in: Capsule())
+            .fixedSize().offset(x: 6, y: -5)
         }
       }
-      .padding(.horizontal, compact ? 0 : 6)
-      .frame(width: compact && horizontalLabel ? 104 : railButtonWidth(compact: compact), alignment: compact ? .center : .leading)
-      .frame(maxWidth: horizontal ? nil : .infinity, alignment: compact ? .center : .leading)
-      .frame(height: horizontal ? (compact ? 34 : 42) : (compactDensity ? 34 : 40))
+      .padding(.horizontal, 6)
+      .frame(width: horizontal ? (profile.state.compact ? 36 : 110) : nil,
+             height: horizontal ? 34 : (dense ? 34 : 40))
+      .frame(maxWidth: horizontal ? nil : .infinity, alignment: profile.state.compact ? .center : .leading)
       .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain).help(identity)
-    .accessibilityLabel(identity)
-    .accessibilityValue(status)
-    .accessibilityAddTraits(c.id == profile.selected?.id ? .isSelected : [])
-    .railAnchor(c.id, selected: railSelection)
-    .modifier(
-      RailPlacement(lab: lab, placement: placement, id: c.id, horizontal: horizontal) {
-        lab.command(.select(service: c.id))
-      }
-    )
-    .contextMenu {
-      Button("Open in new pane") { lab.arrange(.open(service: c.id, beside: nil, before: false)) }
-      Button("Open") { lab.command(.select(service: c.id)) }
-      Menu("Move to folder") {
-        Button("Top level") { lab.edit(.fileService(service: c.id, folder: nil)) }
-        ForEach(profile.state.rail.filter { $0.name != nil }, id: \.id) { folder in
-          Button(folder.name ?? "Folder") {
-            lab.edit(.fileService(service: c.id, folder: folder.id))
-          }
-        }
-      }
-      Menu("Move to workspace") {
-        ForEach(profile.state.workspaces.filter { $0.id != profile.state.activeId }, id: \.id) {
-          w in
-          Button(w.name) { lab.edit(.moveService(service: c.id, workspace: w.id)) }
-        }
-      }
-      Button("Duplicate with new account") {
-        lab.command(.duplicate(service: c.id, reuseAccount: false))
-      }
-      Button("Duplicate using this login") {
-        lab.command(.duplicate(service: c.id, reuseAccount: true))
-      }
-      Button(c.muted ? "Unmute playback" : "Mute playback") {
-        lab.command(.setMute(service: c.id, muted: !c.muted))
+      .accessibilityLabel(name)
+      .accessibilityValue((item.collapsed ? "Collapsed" : "Expanded") + (total > 0 ? ", \(total) unread" : ""))
+    }.buttonStyle(.plain).help(name)
+      .accessibilityAddTraits(selection == item.id ? .isSelected : [])
+      .railAnchor(item.id, selected: selection)
+      .modifier(
+        RailPlacement(lab: lab, placement: placement, id: item.id, horizontal: horizontal) {
+          lab.command(.toggleFolder(folder: item.id))
+        })
+  }
+
+  private enum SidebarRow: Identifiable {
+    case folder(RailGroup, String)
+    case service(BrowserConnection, RailIdentity?)
+
+    var id: String {
+      switch self {
+      case .folder(let group, _): group.id
+      case .service(let connection, _): connection.id
       }
     }
+  }
+
+  // Resolve membership before building the views. A dictionary captured in
+  // a nested ForEach can trigger a whole-workspace comparison in each row.
+  private var sidebarRows: [SidebarRow] {
+    let state = profile.state
+    let byID = Dictionary(uniqueKeysWithValues: state.connections.map { ($0.id, $0) })
+    let marks = state.railIdentities
+    var rows: [SidebarRow] = []
+    for group in state.rail {
+      if let name = group.name { rows.append(.folder(group, name)) }
+      if group.collapsed { continue }
+      for id in group.services {
+        if let connection = byID[id] { rows.append(.service(connection, marks[id])) }
+      }
+    }
+    return rows
   }
 
   @ViewBuilder private var railItems: some View {
-    let marks = profile.state.railIdentities
-    ForEach(profile.state.rail, id: \.id) { item in
-      if let name = item.name {
-        Button {
-          lab.command(.toggleFolder(folder: item.id))
-        } label: {
-          let total = item.services.reduce(0) { $0 + (connector.counts[$1] ?? 0) }
-          HStack(spacing: 6) {
-            Image(systemName: item.collapsed ? "folder" : "folder.fill")
-              .railIconAnchor(selected: railSelection == item.id)
-            if !profile.state.compact { Text(name).lineLimit(1) }
-          }
-          .overlay(alignment: .topTrailing) {
-            if total > 0 {
-              Text(total > 99 ? "99+" : String(total)).font(.system(size: 8, weight: .bold))
-                .padding(.horizontal, 2).background(WorkspaceStyle.panel, in: Capsule())
-                .fixedSize().offset(x: 6, y: -5)
-            }
-          }
-          .padding(.horizontal, 6)
-          .frame(width: horizontal ? (profile.state.compact ? 36 : 110) : nil,
-                 height: horizontal ? 34 : (compactDensity ? 34 : 40))
-          .frame(maxWidth: horizontal ? nil : .infinity, alignment: profile.state.compact ? .center : .leading)
-          .contentShape(Rectangle())
-          .accessibilityLabel(name)
-          .accessibilityValue((item.collapsed ? "Collapsed" : "Expanded") + (total > 0 ? ", \(total) unread" : ""))
-        }.buttonStyle(.plain).help(name)
-          .accessibilityAddTraits(railSelection == item.id ? .isSelected : [])
-          .railAnchor(item.id, selected: railSelection)
-          .modifier(
-            RailPlacement(lab: lab, placement: placement, id: item.id, horizontal: horizontal) {
-              lab.command(.toggleFolder(folder: item.id))
-            })
-      }
-      if !item.collapsed {
-        ForEach(item.services, id: \.self) { id in
-          if let c = profile.state.connections.first(where: { $0.id == id }) {
-            serviceButton(c, accountMark: marks[id])
-          }
-        }
+    let folders = profile.state.rail.filter { $0.name != nil }
+    let destinations = profile.state.workspaces.filter { $0.id != profile.state.activeId }
+    let selection = railSelection
+    let labels = showRailLabels
+    let dense = compactDensity
+    let compact = profile.state.compact
+    ForEach(sidebarRows) { row in
+      switch row {
+      case .folder(let group, let name):
+        folderButton(group, name: name, selection: selection, dense: dense)
+      case .service(let c, let mark):
+        WorkspaceRailButton(lab: lab, c: c, accountMark: mark, image: profile.icon(for: c),
+          count: connector.counts[c.id] ?? 0, playing: lab.sessions[c.id]?.playing == true, selected: selection == c.id,
+          compact: compact, horizontal: horizontal, showRailLabels: labels, compactDensity: dense,
+          folders: folders, destinations: destinations)
       }
     }
   }
+
   private var rail: some View {
-    WorkspaceRailItems(horizontal: horizontal, edge: railEdge, selected: railSelection,
-      caption: horizontal && profile.state.compact ? profile.selected?.paneLabel : nil,
-      color: WorkspaceStyle.selection) {
-        railItems
-        Button { lab.performAction("add-connection") } label: {
-          if profile.state.compact {
-            Image(systemName: "plus").frame(minWidth: 28, minHeight: 28)
-          } else {
-            Label("Add connection", systemImage: "plus").font(.callout)
-              .padding(.horizontal, 8).frame(minHeight: 32)
-          }
-        }.buttonStyle(.plain).foregroundStyle(.secondary)
-          .help("Add connection").accessibilityLabel("Add connection").accessibilityIdentifier("sidebar-add-connection")
-      }
-      .background(PlacementSurface(lab: lab, anchor: .rail))
-      .background(WorkspaceStyle.surface)
-      .onChange(of: profile.state.activeId) { placement.cancel() }
+    let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+    return layout {
+      WorkspaceRailItems(horizontal: horizontal, edge: railEdge, selected: railSelection, compact: profile.state.compact,
+        caption: horizontal && profile.state.compact ? profile.selected?.paneLabel : nil,
+        color: WorkspaceStyle.selection) { railItems }
+        .background(PlacementSurface(lab: lab, anchor: .rail))
+      Divider()
+      Button { lab.performAction("add-connection") } label: {
+        if profile.state.compact || horizontal {
+          Image(systemName: "plus").frame(width: 36, height: 34).contentShape(Rectangle())
+        } else {
+          Label("Add connection", systemImage: "plus").font(.callout)
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+      }.buttonStyle(.plain).foregroundStyle(WorkspaceStyle.detail)
+        .help("Add connection").accessibilityLabel("Add connection")
+        .accessibilityIdentifier("sidebar-add-connection")
+    }
+    .background(WorkspaceStyle.surface)
+    .onChange(of: profile.state.activeId) { placement.cancel() }
   }
 
   @ViewBuilder private var browser: some View {
@@ -982,9 +949,10 @@ struct LabView: View {
       ContentUnavailableView {
         Label("Add your first connection", systemImage: "square.on.square")
       } description: {
-        Text("Choose an app and give its account a name, such as Work or Personal.")
+        Text("Find an app or paste a website. Choose a saved login or sign in with a new profile.")
       } actions: {
         Button("Add connection…") { lab.performAction("add-connection") }
+          .buttonStyle(.borderedProminent).controlSize(.large)
           .accessibilityIdentifier("first-connection")
       }
     } else {
@@ -1129,6 +1097,9 @@ struct LabView: View {
     .sheet(isPresented: $lab.chatsOpen, onDismiss: lab.restoreOverlayFocus) {
       ChatsView(lab: lab, profile: profile)
     }
+    .sheet(item: $lab.addConnection, onDismiss: lab.restoreOverlayFocus) { request in
+      AddConnectionForm(lab: lab, profile: profile, request: request)
+    }
     .sheet(isPresented: $lab.settingsOpen, onDismiss: lab.restoreOverlayFocus) {
       WorkspaceSettings(lab: lab, profile: profile)
     }
@@ -1220,6 +1191,12 @@ private struct PageActionsMenu: View {
       Button("Forward") { pane.page?.goForward() }
       Button("Reload") { pane.page?.reload() }
       #if CEF_COMPARISON
+        if pane.verifyingWithOkta {
+          Button("Open Okta Verify") { pane.startOktaVerify() }
+          Button("Reset FastPass permission") { pane.resetFastPass() }
+        }
+        Button("Open Website in Browser") { pane.openWebsite() }
+          .help("Open the website in your default browser with its own login")
         Button("Print…") { pane.page?.printPage() }
       #endif
       Button("Find on page") {
@@ -1325,6 +1302,58 @@ struct PaneView: View {
   }
 
   private var showHeader: Bool { multiplePanes || lab.profile.state.paneHeaders }
+  #if CEF_COMPARISON
+    private var failedDocument: Bool {
+      pane.needsRecoveryView && pane.notice != nil
+    }
+    @ViewBuilder private var recoveryActions: some View {
+      if pane.pageStatus.message != nil {
+        Button("Retry") { pane.retry() }.accessibilityIdentifier("connection-retry")
+      }
+      if pane.verifyingWithOkta {
+        signInAction
+      } else {
+        Button("Open in Browser") { pane.openWebsite() }.accessibilityIdentifier("connection-browser")
+          .help("Browser logins stay separate from Hangar")
+      }
+      if !failedDocument {
+        Button("Dismiss") { pane.hideNotice() }.accessibilityIdentifier("connection-dismiss")
+      }
+    }
+    private var signInLabel: some View {
+      let account = "Sign in to " + pane.connection.name + " · " + pane.connection.accountLabel
+      return Label {
+        if pane.location.isEmpty {
+          Text(account)
+        } else {
+          Text("\(account) · \(Text(pane.location).fontWeight(.semibold))")
+        }
+      } icon: {
+        Image(systemName: "person.crop.circle")
+      }.font(.callout).lineLimit(3).truncationMode(.middle)
+        .accessibilityIdentifier("sign-in-provider")
+    }
+    @ViewBuilder private var signInAction: some View {
+      if pane.verifyingWithOkta {
+        if pane.fastPassBlocked {
+          Button("Reset FastPass permission") { pane.resetFastPass() }
+            .help("Let this site ask to contact apps on this Mac again. You can then retry FastPass.")
+            .accessibilityIdentifier("sign-in-reset-fastpass")
+        }
+        Button("Open Okta Verify") { pane.startOktaVerify() }
+          .help("Start the Mac app, then return here and choose FastPass. No sign-in request is sent by this button.")
+          .accessibilityIdentifier("sign-in-okta-verify")
+      } else {
+        Button("Open in Browser") { pane.openWebsite() }
+          .help("Your browser uses a separate login. To finish here, continue on this page.")
+          .accessibilityIdentifier("sign-in-browser")
+      }
+    }
+    private var signInDismiss: some View {
+      Button("Dismiss", systemImage: "xmark") { pane.hideNotice() }.labelStyle(.iconOnly)
+        .buttonStyle(.plain).accessibilityLabel("Dismiss sign-in notice")
+    }
+  #endif
   var body: some View {
     VStack(spacing: 0) {
       if showHeader {
@@ -1378,14 +1407,70 @@ struct PaneView: View {
           }
         }.padding(6).background(WorkspaceStyle.panel).workspaceRule()
       }
-      if let message = pane.errorText {
-        HStack {
-          Text(message)
-          Button("Retry") { pane.retry() }
-        }.padding(8)
-      }
+      #if CEF_COMPARISON
+        if let message = pane.notice, !failedDocument {
+          VStack(alignment: .leading, spacing: 7) {
+            Label(message, systemImage: "exclamationmark.triangle")
+              .font(.callout).fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("connection-notice")
+            ViewThatFits(in: .horizontal) {
+              HStack { recoveryActions }
+              VStack(alignment: .leading) { recoveryActions }
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            .background(WorkspaceStyle.panel).workspaceRule()
+        } else if pane.pageStatus == .signIn && !pane.hiddenNotice {
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+              signInLabel
+              Spacer(minLength: 0)
+              signInAction
+              signInDismiss
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              HStack {
+                signInLabel
+                Spacer(minLength: 0)
+                signInDismiss
+              }
+              signInAction.controlSize(.small)
+            }
+          }.padding(.horizontal, 12).padding(.vertical, 7).background(WorkspaceStyle.panel).workspaceRule()
+        } else if pane.health == .loading {
+          ProgressView("Opening " + pane.connection.name).progressViewStyle(.linear)
+            .labelsHidden().accessibilityLabel("Opening " + pane.connection.name)
+        }
+      #else
+        if let message = pane.errorText {
+          HStack { Text(message); Button("Retry") { pane.retry() } }.padding(8)
+        }
+      #endif
       if let page = pane.page {
-        WebSurface(page: page).id(ObjectIdentifier(page))
+        #if CEF_COMPARISON
+          ZStack {
+            WebSurface(page: page).id(ObjectIdentifier(page))
+              .opacity(failedDocument ? 0 : 1).allowsHitTesting(!failedDocument)
+              .accessibilityHidden(failedDocument)
+            if failedDocument, let message = pane.notice {
+              VStack(spacing: 14) {
+                ServiceIcon(slug: pane.connection.icon, size: 42)
+                Text("Couldn’t open " + pane.connection.name).font(WorkspaceStyle.titleFont)
+                  .accessibilityAddTraits(.isHeader)
+                Text(message).font(.body).foregroundStyle(WorkspaceStyle.detail)
+                  .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                  .accessibilityIdentifier("connection-notice")
+                ViewThatFits(in: .horizontal) {
+                  HStack { recoveryActions }
+                  VStack { recoveryActions }
+                }.controlSize(.large)
+                Text("Your connection is saved. Browser logins stay separate.")
+                  .font(.caption).multilineTextAlignment(.center).foregroundStyle(WorkspaceStyle.detail)
+              }.frame(maxWidth: 350).padding(18)
+            }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        #else
+          WebSurface(page: page).id(ObjectIdentifier(page))
+        #endif
       } else {
         VStack(spacing: 10) {
           Label("Sleeping", systemImage: "moon")

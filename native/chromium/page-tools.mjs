@@ -1,5 +1,6 @@
 // Runs inside a named Chromium isolated world. Inputs come solely from the signed host.
 // A page exposes DOM state to this reader and has no reference to any native API.
+import { xVideoControl } from './x-video.mjs';
 import { readMeeting } from '../../src/core/services/meeting.ts';
 import { readConversations } from '../../src/core/services/conversations.ts';
 import { unreadFromTitle, unreadFromDom } from '../../src/core/notify/unread.ts';
@@ -19,14 +20,14 @@ export function inspect(spec, meeting, list, unloading = false) {
   const edit = globalThis.hangarEdits;
   for (const node of edit) if (!node.isConnected) edit.delete(node);
   let draft = edit.size > 0;
-  let complete = unloading;
+  let childrenComplete = unloading;
   let frames = 0;
   // Unreadable frames and incomplete documents cannot give permission to unload.
   function scan(root) {
-    if (!root) { complete = false; return; }
+    if (!root) { childrenComplete = false; return; }
     if (root.nodeType === Node.DOCUMENT_NODE) {
       frames++;
-      if (root.readyState !== 'complete') complete = false;
+      if (root !== document && root.readyState !== 'complete') childrenComplete = false;
     }
     // Visit open shadow roots as well as same-origin subdocuments. Keep this
     // full traversal off the timer used for badges and call controls.
@@ -44,6 +45,10 @@ export function inspect(spec, meeting, list, unloading = false) {
     }
   }
   if (unloading) scan(document);
+  // A truncated main response can stay in the loading state even after
+  // Chromium stops the request. Sleep always requires complete. Explicit
+  // Retry can inspect that document if every child was readable and ready.
+  const complete = childrenComplete && document.readyState === 'complete';
   const rules = spec.unread?.dom;
   let count = null;
   if (rules) {
@@ -58,6 +63,17 @@ export function inspect(spec, meeting, list, unloading = false) {
   const screenCapture = !!meeting && Array.from(document.querySelectorAll('video')).some(video =>
     video.srcObject instanceof MediaStream && video.srcObject.getVideoTracks().some(track =>
       track.readyState === 'live' && !track.muted && !!track.getSettings().displaySurface));
-  return {draft, complete, frames, count, push, screenCapture, origin: location.origin, meeting: meeting && spec.meeting ? readMeeting(spec.meeting,meeting) : null,
+  // X can render the login dialog over /home without navigating. Only report
+  // presence of a visible control on the exact origin. Never return its value.
+  const visibleOnX = selector => location.origin === 'https://x.com' &&
+    Array.from(document.querySelectorAll(selector)).some(node => node.getClientRects().length > 0);
+  const xLogin = visibleOnX('input[autocomplete="username"], input[type="password"], [data-testid="loginButton"], a[href="/i/flow/login"]');
+  const xError = !xLogin && visibleOnX('[data-testid="errorPage"], [data-testid="error-detail"]');
+  let xVideo = null;
+  if (spec.xVideo && !unloading) {
+    // A site redesign must never prevent draft inspection or safe sleep.
+    try { xVideo = xVideoControl(xLogin); } catch {}
+  }
+  return {xVideo, draft, complete, childrenComplete, frames, count, push, screenCapture, xLogin, xError, origin: location.origin, meeting: meeting && spec.meeting ? readMeeting(spec.meeting,meeting) : null,
     conversations: list && spec.conversations ? readConversations(spec.conversations,list) : []};
 }

@@ -9,8 +9,13 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { catalog, catalogById, isOrphaned, resolveUrl } from '@shared/catalog';
-import { isAllowedHost } from '@main/platform/session';
-import type { ServiceInstance } from '@shared/types';
+// Check the static catalog. Rust enforces navigation policy in the running Mac app.
+function listsHost(catalogId: string, address: string): boolean {
+  const { hostname } = new URL(address);
+  return catalogById(catalogId)?.allowedHosts.some(
+    (suffix) => hostname === suffix || hostname.endsWith('.' + suffix),
+  ) ?? false;
+}
 
 describe('identity', () => {
   it('ids are unique', () => {
@@ -56,7 +61,7 @@ describe('icons', () => {
   });
 
   it('slugs are safe to interpolate into a path', () => {
-    // icons.ts builds a filesystem path from this. Anything that could climb out is a traversal.
+    // Icon slugs are interpolated into resource paths.
     for (const e of catalog) {
       if (e.icon) expect(e.icon, e.id).toMatch(/^[a-z0-9-]+$/);
     }
@@ -69,10 +74,7 @@ describe('host allowlists', () => {
     // teams.cloud.microsoft. The symptom is the service bouncing to the system browser on launch,
     // which reads as "the app is broken" rather than "one host is stale".
     for (const e of catalog) {
-      // isAllowedHost only reads `catalogId` and `allowedHosts`; the rest of ServiceInstance is
-      // irrelevant to the host check, so this stands in rather than being spelled out.
-      const svc = { catalogId: e.id, allowedHosts: undefined } as unknown as ServiceInstance;
-      expect(isAllowedHost(svc, e.url), `${e.id}: ${e.url}`).toBe(true);
+      expect(listsHost(e.id, e.url), `${e.id}: ${e.url}`).toBe(true);
     }
   });
 
@@ -98,7 +100,7 @@ describe('host allowlists', () => {
       ['m365', 'https://m365.cloud.microsoft/'],
     ];
     for (const [catalogId, url] of cases) {
-      expect(isAllowedHost({ catalogId } as ServiceInstance, url), `${catalogId}: ${url}`).toBe(true);
+      expect(listsHost(catalogId, url), `${catalogId}: ${url}`).toBe(true);
     }
   });
 
@@ -106,7 +108,6 @@ describe('host allowlists', () => {
     // The bug this pins: a personal Microsoft account is routed to teams.live.com, which is a
     // separate app rather than a redirect of teams.microsoft.com. It was refused, so the pane
     // stalled on a work Teams that never finished loading and could not be typed into.
-    const svc = { catalogId: 'teams' } as ServiceInstance;
     for (const url of [
       'https://teams.live.com/v2/',
       'https://teams.microsoft.com/v2/',
@@ -114,10 +115,10 @@ describe('host allowlists', () => {
       'https://login.live.com/oauth20_authorize.srf',
       'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
     ]) {
-      expect(isAllowedHost(svc, url), url).toBe(true);
+      expect(listsHost('teams', url), url).toBe(true);
     }
     // Still an allowlist: widening it for consumer Teams must not have let the web in.
-    expect(isAllowedHost(svc, 'https://example.com/')).toBe(false);
+    expect(listsHost('teams', 'https://example.com/')).toBe(false);
   });
 
   it('AN ENTRY WITH A TITLE AND PAGE RULES LETS THE PAGE SAY "NOT YET" — so the title can stand in', () => {

@@ -1,140 +1,63 @@
-# Connections
+# Connections and saved logins
 
-## Four concepts
+A **service** is a catalog entry such as Gmail. A **connection** is one instance in a workspace, such as Work Gmail. A **profile** owns local browser storage. Two connections can use the same Google profile, while a second Gmail account can have independent website data.
 
-**Catalog entry** — a template (`src/shared/catalog.ts`). Name, URL, icon slug, brand colour,
-allowed hosts, and a `provider`. Not user data; edited in code.
+## Add or open an app
 
-**Account** — a signed-in identity owning one cookie jar. Two Gmails are two Accounts. Gmail and
-Calendar on the same Google login share one.
+1. Press **⌘N**, choose **+** in the sidebar, or open **Settings → Connections → Add connection**.
+2. Search by name, alias or domain. **x.com** and **Twitter** both find X. An existing connection appears with its account and workspace.
+3. Choose the account and confirm. **Open connection** returns to an existing app. **New profile** creates separate website data. A listed compatible login reuses the existing local store.
+4. Complete sign-in and any verification on the provider’s screen. In **Settings → Connections**, **Page loaded** confirms a response. Check the account inside the site to confirm authentication.
 
-**Service instance** — a configured tile. Points at a catalog entry and an Account.
+[Google profile picker](native/add-connection-google.png) · [X setup](native/add-connection-x.png) · [Connection settings](native/connection-settings.png)
 
-**Folder** — an ordered group of services in the rail, one level deep.
+For a site outside the catalog, choose **Custom website**. A bare domain is accepted. Pasting a full URL preserves the path, port and query. Use a stable home page and keep one-time links, passwords and tokens out of the address. Custom sites cannot claim an unrelated provider’s saved login.
 
-The account split exists because Rambox gives every app its own jar, which means signing into Google
-separately for Gmail, then Calendar, then Drive. Grouping by provider means one sign-in covers all
-of them, while still letting a second Gmail be genuinely separate.
+## Google profiles
 
-## Adding
+Use an existing Google profile to open Calendar with the login you use in Gmail. Create a new one for a different mailbox. A profile label helps you recognize it and does not prove which account is currently authenticated.
 
-The `+` at the foot of the rail, ⌘N, or right-click the rail background.
+When removing the last app for a reusable login, choose whether to keep that profile. Saved logins appear under **Settings → Connections → Saved logins on this Mac**. Choose **Use…** to pick a compatible app. **Review profile…** flags an older local profile that still needs identity confirmation. Review it before relying on the account label.
 
-For a service whose provider already has an Account, the tile reads "via Google" and reuses it.
-**"+ another account"** forces a new Account with a new partition — that's how you get two mailboxes
-rather than two views of one.
+**Forget…** removes the retained login from the active workspace. Separate recovery copies can still contain that site's data. A provider can expire or revoke a session at any time. Reauthenticate on its page. Hangar does not import passwords or cookies from other browsers.
 
-A service you already have shows **"✓ added"** and clicking it *opens* rather than duplicating.
-Adding a duplicate on the same account looks identical to nothing happening, which is precisely how
-that bug was reported ([decisions #18](decisions.md)).
+## Google Workspace with Okta
 
-New services are appended to the **active workspace**. Skipping that step makes them invisible,
-since the rail renders workspace members only.
+Open the existing Gmail connection in Hangar. If you already verified in another browser, save any draft and start a fresh sign-in from Gmail in Hangar. The browser has its own session and cannot finish a pending sign-in in Hangar.
 
-## Folders
+1. Continue from Google to your organization’s Okta page. Check the hostname in Hangar’s sign-in bar. Stop if you don’t recognize it.
+2. On build 8 or later, click **Open Okta Verify** in the sign-in bar if Verify isn’t running. This starts the Mac app without submitting a request. Return to Hangar and choose **Sign in with Okta FastPass**. [Okta recommends having Verify running](https://help.okta.com/oie/en-us/Content/Topics/identity-engine/devices/ov-autolaunch-on-restart.htm) for silent sign-in in Chrome.
+3. If Hangar asks whether the site can contact apps on this Mac, **Allow** lets that site reach local services, including Okta Verify. An **Open Okta Verify?** prompt is a separate decision to send the current device request to the signed app. Only approve a request you just initiated for the expected site.
+4. Complete verification in Okta Verify. If you have [more than one account at the same organization](https://help.okta.com/eu/en-us/Content/Topics/end-user/ov-sign-in-macos.htm), choose the one that matches Gmail. Return to the same Hangar window and check the mailbox. Choose this same Google profile for Calendar.
 
-Right-click a tile → Move to folder ▸, or the rail background → New folder. A folder shows a 2×2
-grid of its members' icons with unread rolled up; clicking expands it inline.
+### “Okta FastPass requires network permission”
 
-Two invariants, both pinned by `check:folders`:
+If **Reset FastPass permission** appears next to **Open Okta Verify**, Hangar has a saved block for this site. It can survive an upgrade along with your login. The browser will skip the permission prompt while the block is in place. [Okta FastPass needs permission to contact Verify on this Mac](https://support.okta.com/help/s/article/configure-chrome-to-suppress-the-local-network-access-prompt-for-okta-fastpass?language=en_US).
 
-- **A service appears exactly once.** Moving detaches first — without that, moving between folders
-  leaves it in both and you get a duplicate tile.
-- **Folders never nest.** `moveToFolder` only resolves service ids, so a folder id isn't found; the
-  drag path guards it separately, landing a dragged folder beside the one it was aimed at.
+1. Check that the hostname in Hangar’s sign-in bar matches your organization. Choose **Reset FastPass permission**. This clears the saved decision for just this site and profile. It doesn’t grant access.
+2. Select **… → Reload** in Hangar’s Page actions menu. If the request expired, start again from the existing Gmail connection.
+3. Choose FastPass again if prompted. Select **Allow** only for the expected site during a sign-in you started. Complete verification in Okta Verify and return to Gmail.
 
-**Renaming**: in an opened compact rail, right-click → Rename… edits the name in place, and a new
-folder asks for one straight away. Anywhere else, Settings → Folders lists every folder in every
-workspace ([decisions #99](decisions.md)).
+If the permission is still blocked after reset, use another method offered by your organization or check with your administrator. If you see no reset button and no prompt, open Verify, return to Hangar and try FastPass again. The Page actions menu also lets you reset a prior Allow decision.
 
-**Ungroup keeps the services**, promoting them to the top level in place. There is no "delete folder
-and contents" — that's two destructive operations wearing one label.
+**If you use two work profiles**, each can ask for local access separately. A remembered permission lets the site contact the Mac app. Okta can still require you to verify again after the Google session expires.
 
-Dragging does all three: reorder within the top level, drop a tile **onto** a folder to file it
-there, and drag one **out** of an expanded folder to promote it back. The right-click route stays for
-anyone who would rather not drag.
+A standard Okta tenant needs no added host. For a custom web sign-in domain, confirm the exact hostname with your administrator before allowing it in **Settings → Connections → Edit**. Adding a host only allows web navigation. Never paste a one-time link into settings. [Okta’s authentication policy](https://help.okta.com/oie/en-us/content/topics/identity-engine/authenticators/phishing-resistant-auth.htm) can require same-device verification or a managed browser. Use the approved browser when required.
 
-What held it up was not dnd-kit but an ambiguity: dropping *between* two tiles means "reorder", and
-dropping *on* one means "file into it", and an index alone cannot tell those apart. The answer is to
-read the meaning off the target rather than the position ([decisions #87](decisions.md)).
+## Play a video on X
 
-It is also the one gesture verified end to end rather than in a unit test, and it has to be: dnd-kit
-resolves the drop from measured rectangles, and jsdom reports every element as zero-sized, so no drop
-target ever resolves and an assertion about dragging passes whether the wiring exists or not.
+On build 7 or later, choose **Play in Hangar** on a video that Chromium cannot play. The Mac player opens over your current window. Use the player controls to pause, seek or change volume. **Done** or Escape returns you to the timeline. X may still display its own **Reload** button.
 
-## Dropping a tile into a pane
+This feature uses public MP4 versions supplied by X. It cannot play every live stream, protected clip or expired link. When playback fails, use **Retry** or **Open post in browser** if offered. The player follows macOS network settings. Hangar skips playback if the app has a separate proxy setting.
 
-Dragging a tile out of the rail and onto the split view puts that service there: onto an existing
-pane to **replace** what it shows, onto the content area but not on any pane — the gutters, or the
-empty remainder beside a single pane — to open a **new** one. A highlight names the target before you
-release, and releasing anywhere else cancels.
+## When a site will not sign in
 
-This was filed as impossible for most of the project's life, on the correct observation that a DOM
-drag cannot cross a `webContents` boundary ([decisions #10](decisions.md)) and the rail and each pane
-are separate ones. The part that was wrong is the conclusion. Neither renderer needs to resolve the
-drop: both just report where the pointer is in their own coordinates, and main — which owns the pane
-geometry anyway — decides what that means ([decisions #86](decisions.md)). The geometry itself is
-pure and unit-tested in [`core/workspace/drop.ts`](../src/core/workspace/drop.ts).
+If Hangar itself closes during X sign-in on build 5 or earlier, update to build 6 or later before retrying. macOS could terminate older builds during a Bluetooth check. You can keep the existing X connection. If macOS asks about Bluetooth, a nearby phone may need it for passkey sign-in. Choose a different sign-in method on X if you prefer and X offers one.
 
-## Custom connections
+Open the connection and check its status. If X reaches its sign-in screen, its website can handle authentication without an X API registration. If a provider blocks the embedded browser, **Open in Browser** opens the website using the default browser's own session. The website session and [optional message access](inbox.md) are separate.
 
-"Add any website by URL". Gets its own Account, a colour derived from the host, and an
-`allowedHosts` of **the exact host**. `isAllowedHost` matches subdomains via a leading-dot suffix
-check, so `app.example.com` is covered.
+[The connection review](native/connection-readiness.md) explains known provider restrictions, local failure cases and the limits of the [live results](native/connection-results.html).
 
-Deriving a "registrable domain" by taking the last two labels was actively dangerous —
-`foo.example.co.uk` yielded `co.uk`, allowing every `.co.uk` site to navigate inside the app
-([decisions #19](decisions.md)).
+## Maintain the catalog
 
-**The trap:** if the site signs in with Google, Okta or similar, that provider's domain is *not* in
-the allowlist, so its own login opens in your system browser and the service looks broken. Add the
-provider's host under Settings → Custom connection hosts.
-
-Custom connections have no vendored logo, so their icon comes from the page's own favicon — see
-[icons.md](icons.md).
-
-## Managing
-
-Settings (⌘,) is split into named sections. **Connections** renames and removes services;
-**Folders** renames folders; **Accounts** renames one and signs it out, which clears that
-partition's cookie jar and reloads every service using it; **Allowed hosts** shows where each
-service may navigate and takes extra hosts — a sign-in provider's domain, most often; **Per-service**
-holds the zoom, hibernation and media overrides; **Unread badges** covers the counts, including the
-endpoint asked on a service's behalf while it sleeps. Remove, Sign out and the other destructive
-buttons take two clicks: the first asks, the second does it.
-
-Right-click a tile for the same things without the trip: Open, Open in new pane, Move to folder,
-Add another account, Reload, Put to sleep, Remove.
-
-Removing a service keeps its account **unless nothing else uses it**, in which case the account is
-pruned too. The confirm dialog is explicit that cookies survive, so re-adding later is still signed
-in.
-
-## Partitions
-
-`Account.partition` is the Chromium partition name, written once at creation and never recomputed.
-Accounts created before the v2 migration keep their original `persist:grp-*` names; new ones use
-`persist:acct-<uuid>`. Both are opaque once written.
-
-**Do not "tidy" this into a derived value.** A partition name is the identity of a cookie jar; make
-it a function of anything mutable and a rename signs the user out of everything
-([decisions #7](decisions.md)).
-
-## Session durability
-
-Some services issue session cookies with no expiry, which never reach disk. `persist-cookies.ts`
-promotes them so a restart doesn't sign you out — on quit, on a timer, on sign-in detection, and on
-`powerMonitor`'s suspend, because a closing lid is an unclean exit as far as unwritten cookies go.
-
-This is client-side only; the service's own server-side timeout still applies.
-`CatalogEntry.sessionNotPersistable` opts a service out where promotion is pointless. Salesforce is
-the one known case ([decisions #4](decisions.md)).
-
-## Adding a catalog entry
-
-1. Add to `src/shared/catalog.ts` with a `provider` and an `icon` slug from
-   [dashboard-icons](https://dashboardicons.com).
-2. `npm run icons`.
-3. Include the identity provider's hosts in `allowedHosts` — omitting them breaks sign-in in a way
-   that looks like the page failing to load.
-4. Use the bare host for Google properties, never `/u/<n>/` paths ([decisions #5](decisions.md)).
+Edit [catalog.ts](../src/shared/catalog.ts). Give each entry a unique ID, the correct provider, the normal HTTPS start URL and the hosts required for navigation and sign-in. Add search aliases and a vendored [icon](icons.md) or initials. Use declarative [unread selectors](unread-selectors.md). Run `npm run check` and the Mac acceptance suite. Test the normal sign-in flow, a second account, an expired session, refusal of unrelated hosts and wake after idle.

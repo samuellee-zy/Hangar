@@ -19,12 +19,12 @@ With four panes, a maximise or restore command took a median 23 ms to a page res
 
 ## What to profile
 
-Run the comparison from the repository root with the intended native build at `native/.build/Hangar.app`. Keep the display awake and give the fixture foreground ownership throughout. The workspace contract uses the generated Swift bindings and optimized Rust library from that build. Preserve missing focus-frame samples alongside the medians when comparing runs. [Build and fixture prerequisites](../../native/README.md) · [Sampling code](../../native/acceptance/workspace.py)
+Run a new Mac-only benchmark from the repository root with the intended test build at `native/.build/Hangar.app`. Keep the display awake and give the fixture foreground ownership throughout. The workspace contract uses the generated Swift bindings and optimized Rust library from that build. Preserve missing focus-frame samples alongside the medians when comparing runs. [Build and fixture prerequisites](../../native/README.md) · [Sampling code](../../native/acceptance/workspace.py)
 
 ```sh
 native/acceptance/build-contract.sh
 caffeinate -di python3 -B native/acceptance/workspace.py \
-  --compare dist/mac-arm64/Hangar.app --rounds 3 \
+  --benchmark --rounds 3 \
   --output native/.build/switching-comparison.json
 ```
 

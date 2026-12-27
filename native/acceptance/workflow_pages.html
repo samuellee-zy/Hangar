@@ -41,7 +41,8 @@ if (path.startsWith('/forms/')) {
     location.pathname + location.search + location.hash === finalForm && /fixtureStore=[AB]/.test(document.cookie));
 } else if (location.hostname === 'accounts.google.com') {
   document.body.innerHTML = '<h1>Fixture sign-in and access request</h1>';
-  report('access-prompt');
+  report('access-prompt-A', document.cookie.includes('fixtureStore=A'));
+  report('access-prompt-B', document.cookie.includes('fixtureStore=B'));
 } else if (path.startsWith('/huddle/')) {
   document.title = 'Fixture Huddle';
   document.body.insertAdjacentHTML('beforeend', leave);
@@ -59,6 +60,9 @@ const page = path.startsWith('/fixture/') ? path.split('/').at(-1) :
     path.startsWith('/client/') ? 'slack' : path.startsWith('/huddle/') ? 'call' : null;
 if (page) {
   window.addEventListener('error', () => report('fixture-error'));
+  document.addEventListener('click', event => {
+    if (event.target.pathname === '/fixture-sign-in') report('pressed-signin');
+  }, true);
   draft.value = 'fixture draft';
   const instance = crypto.randomUUID();
   report('ready-' + page);
@@ -157,7 +161,10 @@ if (page) {
     }
     link.classList.toggle('armed', Boolean(urls[command]));
     action.classList.toggle('armed', !urls[command]);
-    report('armed');
+    // Flush layout before the AppKit driver clicks the centre of the pane.
+    const target = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    if (command === 'signin') report('signin-' + document.visibilityState, document.hasFocus());
+    report('armed', target === (urls[command] ? link : action));
   },80);
 }
 </script>

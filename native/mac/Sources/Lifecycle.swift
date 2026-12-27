@@ -2,8 +2,11 @@ import AppKit
 
 @MainActor
 final class WorkspaceLifecycle: NSObject {
+  static let defaultLimit = 6
+  static let defaultMinutes = 30
   weak var lab: Lab?
   private var lastVisible: [String: Date] = [:]
+  private var retrySleepAfter: [String: ContinuousClock.Instant] = [:]
   private var warmup = Set<String>()
   private var item: NSStatusItem?
   private var wakeObserver: NSObjectProtocol?
@@ -33,6 +36,7 @@ final class WorkspaceLifecycle: NSObject {
       Task { @MainActor in
         guard let self, let lab = self.lab else { return }
         self.warmup.removeAll()
+        self.retrySleepAfter.removeAll()
         do { try lab.profile.expireQuiet() } catch { lab.problem = error.localizedDescription }
         #if CEF_COMPARISON
           lab.webPush.wake()
@@ -45,6 +49,7 @@ final class WorkspaceLifecycle: NSObject {
   func forget(_ id: String) {
     warmup.remove(id)
     lastVisible.removeValue(forKey: id)
+    retrySleepAfter.removeValue(forKey: id)
   }
   func sweep() async {
     guard let lab else { return }
@@ -70,24 +75,34 @@ final class WorkspaceLifecycle: NSObject {
         } catch { lab.problem = error.localizedDescription }
       }
     #endif
-    let limit = lab.profile.preference("behaviour", "maxCachedServices", fallback: 0)
-    let minutes = lab.profile.preference("behaviour", "hibernateAfterMinutes", fallback: 0)
+    let limit = lab.profile.preference("behaviour", "maxCachedServices", fallback: Self.defaultLimit)
+    let minutes = lab.profile.preference("behaviour", "hibernateAfterMinutes", fallback: Self.defaultMinutes)
     let exempt = Set(keep.map(\.id)).union(visible)
+    let instant = ContinuousClock.now
+    retrySleepAfter = retrySleepAfter.filter { id, until in
+      until > instant && !exempt.contains(id) && ids.contains(id) && lab.sessions[id]?.sleeping == false
+    }
     let cached = lab.sessions.values.filter { !$0.sleeping && !exempt.contains($0.connection.id) }
       .sorted {
         lastVisible[$0.connection.id, default: .distantPast]
           < lastVisible[$1.connection.id, default: .distantPast]
       }
-    var over = limit == 0 ? 0 : max(0, cached.count - limit)
+    var over = limit <= 0 ? 0 : max(0, cached.count - limit)
     let original = lab.profile.core
-    for pane in cached where pane.connection.hibernate {
+    for pane in cached where pane.connection.hibernate && retrySleepAfter[pane.connection.id] == nil {
       guard original === lab.profile.core else { break }
       let age = now.timeIntervalSince(lastVisible[pane.connection.id] ?? now)
-      guard over > 0 || minutes > 0 && age >= Double(minutes * 60) else { continue }
+      guard over > 0 || minutes > 0 && age >= Double(minutes) * 60 else { continue }
       do {
         try await pane.sleep { original === lab.profile.core && lab.sessions[pane.connection.id] === pane }
         over = max(0, over - 1)
-      } catch { continue }
+      } catch {
+        // An unreadable frame or an open editor may persist for hours.
+        // Avoid a full DOM scan on every tick. Manual Sleep stays immediate.
+        if original === lab.profile.core && lab.sessions[pane.connection.id] === pane && !Task.isCancelled {
+          retrySleepAfter[pane.connection.id] = .now + .seconds(30)
+        }
+      }
     }
     if lab.profile.preference("appearance", "showTrayIcon", fallback: false)
       || lab.profile.preference("behaviour", "closeToTray", fallback: false)

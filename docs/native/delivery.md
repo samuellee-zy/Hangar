@@ -8,7 +8,7 @@ The certificate-signed release is built with `native/build.sh --release`. It use
 
 | Milestone | Native implementation | Outstanding engineering or verification |
 | --- | --- | --- |
-| 1. Target and inventory | build.sh, chromium/package.sh and scripts/workspace-schema.mjs. The generated [parity inventory](parity.md) follows the working Electron command and keyboard tables. | Check each entry at its actual Mac entry point. The installed Electron executable and the newer dist/mac-arm64 build are distinct baselines. |
+| 1. Target and inventory | build.sh, chromium/package.sh and mac/Sources/NativeAction.swift. The [acceptance inventory](parity.md) covers shortcuts and user operations. | Check each entry at its Mac control. |
 | 2. State and migration | core/src/workspace.rs, workspace_edit.rs, layout.rs and automation.rs. Profile.swift owns the writer lock, atomic configuration commit, import preview and content-addressed icon files. | Legacy and invalid input, repeat import, shared and separate stores, and four-pane restoration passed the local fixtures. Verify an interrupted import and the real profile’s customisations. |
 | 3. Workspace shell | WorkspaceGrid.swift, Lab.swift, NativeCommands.swift and the Rust pane transitions. Columns, grid and main-stack layouts retain both sets of proportions. CEF reports actual browser focus. The sidebar button resizes the rail and the adjacent page together at all four edges. Hangar remembers the selected state and follows Reduce Motion. | Check keyboard focus after overlays, general folder and workspace editing, chosen icons and independent pop-outs. Check VoiceOver and narrow widths. |
 | 4. Browsing | Chromium.mm, ChromiumPane.swift, Filters.mm and core/src/browser.rs implement navigation, origin checks, account-bound popups, find results, print, downloads, recovery and shared filtering. | Confirm sign-in redirects, per-account settings, proxy behavior, external links, downloads, spelling, and the Messenger list across reload. |
@@ -29,11 +29,9 @@ The certificate-signed release is built with `native/build.sh --release`. It use
 
 ## Signing, installation and recovery
 
-1. Build the engineering candidate with `native/build.sh --candidate`. Build the cutover artifact using `native/build.sh --release` with the “Hangar Local” signing identity, or select an existing identity using `HANGAR_SIGN_IDENTITY`. The candidate uses ad-hoc signing. The installer requires a certificate-signed release.
-2. Run the final contract, UI, real-account, performance and working-day checks in the approved plan. Use matched Electron and native configurations and include child processes in every measurement. Record individual runs for launch, switching, resizing, idle CPU/RSS and peak wake RSS.
-3. Run `native/.build/hangar-install rehearse native/.build/Hangar.app /Applications/Hangar.app` to exercise the exchange on disposable copies. This uses the production journal, bundle verification, filesystem swap and socket redirect. It models the URL handlers and loaded launchd jobs in memory. Rehearse the real integrations before transferring daily ownership. The compiled installer is next to the app in native/.build. Its install verb accepts the release bundle path. Supply `--mailto` or `--login` only for the integrations selected during cutover. macOS may request confirmation of a URL handler change.
-4. The transaction records the signed Electron bundle, prior URL handlers, login configuration and bundle hashes in the user’s private Hangar Cutover directory. Native data uses a separate profile. The compatibility socket is redirected after the previous application quits. The rollback verb restores the previous application and integrations and archives the completed transaction.
-5. For CEF updates, replace the distribution version, API version, SHA-256 and deployment target together, rebuild the C++ wrapper from the matching SDK, sign the inner libraries/framework/helpers before the app, and repeat the provider and rollback checks. Use a new wrapper build directory when switching SDKs.
+See the [Mac guide](../../native/README.md#local-upgrades-and-recovery) for current commands. The installer supports a clean first install, a signed app update and recovery of the previous app with its matching profile. Test the transaction with disposable copies before using daily accounts.
+
+For CEF updates, replace the distribution version, API version, SHA-256 and deployment target together, rebuild the C++ wrapper from the matching SDK, sign the inner libraries/framework/helpers before the app, and repeat the provider and rollback checks. Use a new wrapper build directory when switching SDKs.
 
 ## Drag placement acceptance
 

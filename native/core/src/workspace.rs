@@ -1,5 +1,7 @@
-//! The native envelope keeps Electron layout and preference fields intact while assigning WebKit stores.
+//! The native envelope preserves layout and preference fields intact while assigning browser stores.
+mod logins;
 use crate::layout::{Layout, LayoutSession, PaneCommand};
+pub use logins::SavedLogin;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,7 +42,9 @@ struct Profile {
     #[serde(default)]
     starter_labels_updated: bool,
     config: Value,
-    // An account name or provider can change without changing this mapping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saved_logins: Vec<SavedLogin>,
+    // Only accounts in this workspace may have an active binding.
     stores: BTreeMap<String, String>,
 }
 #[derive(Deserialize, Clone)]
@@ -130,6 +134,7 @@ pub struct WorkspaceAccount {
     pub id: String,
     pub label: String,
     pub provider: String,
+    pub can_reuse: bool,
 }
 #[derive(uniffi::Record, Clone)]
 pub struct WorkspaceSnapshot {
@@ -157,6 +162,7 @@ pub struct WorkspaceSnapshot {
 pub enum AccountChoice {
     Create { label: String },
     Share { id: String },
+    Saved { store_id: String },
 }
 #[derive(uniffi::Enum)]
 pub enum WorkspaceCommand {
@@ -165,6 +171,9 @@ pub enum WorkspaceCommand {
         name: String,
         url: Option<String>,
         account: AccountChoice,
+    },
+    ForgetLogin {
+        store_id: String,
     },
     Edit {
         change: crate::WorkspaceEdit,
@@ -202,6 +211,8 @@ pub enum WorkspaceCommand {
 pub struct Workspace {
     profile: Profile,
     catalog: Arc<Catalog>,
+    account_indices: HashMap<String, usize>,
+    accounts: HashMap<String, WorkspaceAccount>,
 }
 
 #[derive(uniffi::Record)]
@@ -308,6 +319,17 @@ impl Workspace {
                 ));
             }
         }
+        for saved in &profile.saved_logins {
+            if saved.label.trim().is_empty()
+                || saved.account_id.is_empty()
+                || saved.provider.is_empty()
+                || saved.provider == "custom"
+                || !Uuid::parse_str(&saved.store_id)
+                    .is_ok_and(|id| !id.is_nil() && stores.insert(id))
+            {
+                return Err(invalid("Invalid or shared saved login"));
+            }
+        }
         for svc in array(config, "services")? {
             if !accounts.contains(field(svc, "accountId")?) {
                 return Err(invalid("Connection references a missing account"));
@@ -359,58 +381,29 @@ impl Workspace {
                 }
             }
         }
-        Ok(Arc::new(Self { profile, catalog }))
-    }
-
-    // Compute labels across all workspaces, independent of rail order. Never
-    // write disambiguation suffixes back into user-editable account names.
-    fn account_label(&self, record: &Value) -> Result<String> {
-        let name = field(record, "label")?;
-        let all = array(&self.profile.config, "accounts")?;
-        let mut matches: Vec<_> = all.iter().filter(|a| a["label"].as_str()
-            .is_some_and(|s| s.trim().to_lowercase() == name.trim().to_lowercase()))
-            .map(|a| a["id"].as_str().unwrap_or_default()).collect();
-        if matches.len() < 2 { return Ok(name.into()); }
-        matches.sort_unstable();
-        let index = matches.iter().position(|id| record["id"] == *id).unwrap_or_default() + 1;
-        let mut label = format!("{name} ({index})");
-        while all.iter().any(|a| a["label"].as_str().is_some_and(|s| s.trim().to_lowercase() == label.to_lowercase())) {
-            label.push('·');
-        }
-        Ok(label)
-    }
-
-    fn account(&self, record: &Value) -> Result<WorkspaceAccount> {
-        let id = field(record, "id")?;
-        // Older imports sometimes only specify the provider on the catalog service.
-        let provider = record["provider"]
-            .as_str()
-            .or_else(|| {
-                self.profile.config["services"]
-                    .as_array()?
-                    .iter()
-                    .filter(|s| s["accountId"] == id)
-                    .find_map(|s| {
-                        self.catalog
-                            .get(s["catalogId"].as_str()?)
-                            .map(|e| e.provider.as_str())
-                    })
-            })
-            .unwrap_or("custom");
-        Ok(WorkspaceAccount {
-            id: id.into(),
-            label: self.account_label(record)?,
-            provider: provider.into(),
-        })
+        let records = array(config, "accounts")?;
+        let accounts = logins::account_summaries(config, &catalog)?;
+        let account_indices = records
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a["id"].as_str().unwrap().to_owned(), i))
+            .collect();
+        Ok(Arc::new(Self {
+            profile,
+            catalog,
+            accounts,
+            account_indices,
+        }))
     }
 
     fn connection(&self, svc: &Value) -> Result<BrowserConnection> {
         let config = &self.profile.config;
         let id = field(svc, "id")?;
         let account_id = field(svc, "accountId")?;
-        let account = array(config, "accounts")?
-            .iter()
-            .find(|a| a["id"] == account_id)
+        let account = self
+            .account_indices
+            .get(account_id)
+            .map(|&i| &config["accounts"][i])
             .ok_or_else(|| invalid("Unknown account"))?;
         let catalog_id = field(svc, "catalogId")?;
         let entry = self.catalog.get(catalog_id);
@@ -440,7 +433,7 @@ impl Workspace {
                 .unwrap_or_else(|| svc["name"].as_str().unwrap_or("").chars().take(2).collect()),
             icon: entry.and_then(|e| e.icon.clone()).unwrap_or_default(),
             account_id: account_id.into(),
-            account_label: self.account_label(account)?,
+            account_label: self.accounts[account_id].label.clone(),
             account_name: field(account, "label")?.into(),
             account_provider: account["provider"]
                 .as_str()
@@ -541,7 +534,21 @@ impl Workspace {
             }
             profile.starter_labels_updated = true;
         }
-        Self::checked(profile, catalog(&catalog_json)?)
+        let catalog = catalog(&catalog_json)?;
+        profile.find_starter_login(&catalog)?;
+        Self::checked(profile, catalog)
+    }
+
+    pub fn protected_stores(&self) -> Vec<String> {
+        self.account_indices
+            .keys()
+            .map(|id| self.profile.stores[id].clone())
+            .chain(self.profile.saved_logins.iter().map(|a| a.store_id.clone()))
+            .collect()
+    }
+
+    pub fn saved_logins(&self) -> Vec<SavedLogin> {
+        self.profile.saved_logins.clone()
     }
 
     #[uniffi::constructor]
@@ -553,6 +560,7 @@ impl Workspace {
             Profile {
                 format: 1,
                 starter_labels_updated: true,
+                saved_logins: vec![],
                 sessions: HashMap::new(),
                 config,
                 stores: BTreeMap::new(),
@@ -598,6 +606,7 @@ impl Workspace {
                 sessions: HashMap::new(),
                 format: 1,
                 starter_labels_updated: true,
+                saved_logins: vec![],
                 config,
                 stores,
             },
@@ -691,11 +700,15 @@ impl Workspace {
             }
             config["layouts"][id] = json!(layout);
         }
-        if array(&config, "workspaces")?.iter().any(|w| w["id"] == local["activeWorkspaceId"]) {
+        if array(&config, "workspaces")?
+            .iter()
+            .any(|w| w["id"] == local["activeWorkspaceId"])
+        {
             config["activeWorkspaceId"] = local["activeWorkspaceId"].clone();
         }
         if local["preferences"]["notifications"]["dndUntil"].is_i64() {
-            config["preferences"]["notifications"]["dnd"] = local["preferences"]["notifications"]["dnd"].clone();
+            config["preferences"]["notifications"]["dnd"] =
+                local["preferences"]["notifications"]["dnd"].clone();
         }
         let mut profile = self.import_config(config.to_string())?.profile.clone();
         profile.sessions = self.profile.sessions.clone();
@@ -839,7 +852,7 @@ impl Workspace {
             workspaces: names,
             accounts: array(c, "accounts")?
                 .iter()
-                .map(|a| self.account(a))
+                .map(|a| Ok(self.accounts[field(a, "id")?].clone()))
                 .collect::<Result<_>>()?,
             active_id: active.into(),
             rail,
@@ -872,6 +885,17 @@ impl Workspace {
     // The host commits the encoded candidate atomically before publishing the new snapshot.
     pub fn applying(&self, command: WorkspaceCommand) -> Result<Arc<Self>> {
         let mut profile = self.profile.clone();
+        let saved = match &command {
+            WorkspaceCommand::ForgetLogin { store_id } => {
+                profile.take_login(store_id)?;
+                return Self::checked(profile, self.catalog.clone());
+            }
+            WorkspaceCommand::AddService {
+                account: AccountChoice::Saved { store_id },
+                ..
+            } => Some(profile.take_login(store_id)?),
+            _ => None,
+        };
         let c = &mut profile.config;
         let active = field(c, "activeWorkspaceId")?.to_string();
         let index = array(c, "workspaces")?
@@ -888,10 +912,17 @@ impl Workspace {
             } => {
                 let entry = self.catalog.get(&catalog_id);
                 let provider = entry.map_or("custom", |e| e.provider.as_str());
-                let zoom = c["preferences"]["behaviour"]["defaultZoom"].as_f64().unwrap_or(1.0).clamp(0.25, 5.0);
+                let zoom = c["preferences"]["behaviour"]["defaultZoom"]
+                    .as_f64()
+                    .unwrap_or(1.0)
+                    .clamp(0.25, 5.0);
                 let mut service = json!({"id":uid(),"catalogId":catalog_id,"notifications":true,"hibernate":true,"zoom":zoom});
                 if let Some(e) = entry {
-                    service["name"] = json!(e.name);
+                    service["name"] = if name.trim().is_empty() {
+                        json!(e.name)
+                    } else {
+                        json!(name.trim())
+                    };
                 } else {
                     let address = url
                         .as_deref()
@@ -913,15 +944,32 @@ impl Workspace {
                 service["accountId"] = match account {
                     AccountChoice::Share { id } => {
                         let compatible = entry.is_some()
-                            && array(c, "accounts")?
-                                .iter()
-                                .find(|a| a["id"] == id)
-                                .is_some_and(|a| {
-                                    self.account(a).is_ok_and(|a| a.provider == provider)
-                                });
+                            && self
+                                .accounts
+                                .get(&id)
+                                .is_some_and(|a| a.can_reuse && a.provider == provider);
                         if !compatible {
                             return Err(invalid("Choose an existing account for this provider"));
                         }
+                        json!(id)
+                    }
+                    AccountChoice::Saved { .. } => {
+                        let login = saved.ok_or_else(|| invalid("Choose a saved login"))?;
+                        if entry.is_none() || login.provider != provider {
+                            return Err(invalid("Choose a saved login for this provider"));
+                        }
+                        let id = if profile.stores.contains_key(&login.account_id) {
+                            uid()
+                        } else {
+                            login.account_id
+                        };
+                        let mut record = json!({"id":id,"label":login.label,"provider":provider,
+                            "partition":format!("persist:acct-{id}")});
+                        if let Some(block) = login.block_ads {
+                            record["blockAds"] = json!(block);
+                        }
+                        c["accounts"].as_array_mut().unwrap().push(record);
+                        profile.stores.insert(id.clone(), login.store_id);
                         json!(id)
                     }
                     AccountChoice::Create { label } => {
@@ -948,7 +996,21 @@ impl Workspace {
                 c["layouts"][&active] = json!(layout);
                 c["services"].as_array_mut().unwrap().push(service);
             }
-            WorkspaceCommand::Edit { change } => crate::workspace_edit::edit(c, index, change)?,
+            WorkspaceCommand::ForgetLogin { .. } => unreachable!(),
+            WorkspaceCommand::Edit { change } => {
+                let removing = matches!(change, crate::WorkspaceEdit::RemoveService { .. });
+                crate::workspace_edit::edit(c, index, change)?;
+                if removing {
+                    let remaining = ids(array(c, "accounts")?)?;
+                    if let Some(old) = array(&self.profile.config, "accounts")?
+                        .iter()
+                        .find(|a| !remaining.contains(a["id"].as_str().unwrap_or_default()))
+                    {
+                        profile.stores.remove(field(old, "id")?);
+                        self.retain_login(&mut profile, old)?;
+                    }
+                }
+            }
             WorkspaceCommand::Arrange { action } => {
                 let members = array(&c["workspaces"][index], "items")?
                     .iter()
@@ -1032,7 +1094,7 @@ impl Workspace {
 
     pub fn import_config(&self, config_json: String) -> Result<Arc<Self>> {
         let mut config: Value = serde_json::from_str(&config_json)
-            .map_err(|_| invalid("Invalid Electron configuration"))?;
+            .map_err(|_| invalid("Invalid workspace configuration"))?;
         if !config.is_object()
             || !config
                 .get("services")
@@ -1042,16 +1104,15 @@ impl Workspace {
                 !v.is_null() && !v.as_array().is_some_and(|a| a.iter().all(Value::is_object))
             })
         {
-            return Err(invalid("Invalid Electron configuration structure"));
+            return Err(invalid("Invalid workspace configuration structure"));
         }
         let version = config
             .get("version")
             .map_or(Some(1), Value::as_u64)
-            .ok_or_else(|| invalid("Invalid Electron version"))?;
+            .ok_or_else(|| invalid("Invalid workspace version"))?;
         if !(1..=5).contains(&version) {
-            return Err(invalid("Unsupported Electron version"));
+            return Err(invalid("Unsupported workspace version"));
         }
-        let mut stores = self.profile.stores.clone();
         let services = config["services"]
             .as_array_mut()
             .ok_or_else(|| invalid("Missing services"))?;
@@ -1077,10 +1138,7 @@ impl Workspace {
             }
             config["accounts"] = json!(groups.into_values().collect::<Vec<_>>());
         }
-        for a in array(&config, "accounts")? {
-            stores.entry(field(a, "id")?.into()).or_insert_with(uid);
-        }
-        // Import a portable allowlist. Push registration secrets and Electron runtime state stay in the source.
+        // Import a portable allowlist. Push registration secrets and local runtime state stay in the source.
         let mut clean = json!({"version":5, "services":config["services"], "accounts":config["accounts"],
             "preferences":config["preferences"], "workspaces":config["workspaces"],"layouts":config["layouts"],
             "activeWorkspaceId":config["activeWorkspaceId"],"window":config["window"]});
@@ -1132,16 +1190,16 @@ impl Workspace {
         if clean["activeWorkspaceId"].is_null() {
             clean["activeWorkspaceId"] = clean["workspaces"][0]["id"].clone();
         }
-        Self::checked(
-            Profile {
-                sessions: HashMap::new(),
-                format: 1,
-                starter_labels_updated: true,
-                config: clean,
-                stores,
-            },
-            self.catalog.clone(),
-        )
+        let mut next = Profile {
+            sessions: HashMap::new(),
+            format: 1,
+            starter_labels_updated: true,
+            saved_logins: vec![],
+            config: clean,
+            stores: BTreeMap::new(),
+        };
+        self.import_logins(&mut next)?;
+        Self::checked(next, self.catalog.clone())
     }
 }
 

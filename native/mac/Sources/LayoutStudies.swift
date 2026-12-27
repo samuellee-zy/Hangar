@@ -34,14 +34,23 @@ enum LayoutStudy: String, CaseIterable, Identifiable {
 
 struct ServiceIcon: View {
   let slug: String
+  var size: CGFloat = 20
+  private static let icons = NSCache<NSString, NSImage>()
+  private var artwork: NSImage? {
+    guard !slug.isEmpty else { return nil }
+    if let image = Self.icons.object(forKey: slug as NSString) { return image }
+    guard let url = Bundle.main.url(forResource: slug, withExtension: "svg", subdirectory: "icons"),
+      let image = NSImage(contentsOf: url) else { return nil }
+    Self.icons.setObject(image, forKey: slug as NSString)
+    return image
+  }
   var body: some View {
-    if let url = Bundle.main.url(forResource: slug, withExtension: "svg", subdirectory: "icons"),
-      let image = NSImage(contentsOf: url)
-    {
-      Image(nsImage: image).resizable().scaledToFit().frame(width: 20, height: 20)
+    if let image = artwork {
+      Image(nsImage: image).renderingMode(["x", "github", "linear"].contains(slug) ? .template : .original)
+        .resizable().scaledToFit().frame(width: size, height: size).foregroundStyle(.primary)
         .accessibilityHidden(true)
     } else {
-      Image(systemName: "globe").frame(width: 20, height: 20).accessibilityHidden(true)
+      Image(systemName: "globe").resizable().scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
     }
   }
 }

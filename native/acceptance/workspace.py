@@ -1,5 +1,6 @@
 """Run signed-app acceptance against loopback pages in disposable macOS profiles."""
 import argparse
+import ctypes
 from collections import defaultdict
 from contextlib import contextmanager
 import errno
@@ -58,12 +59,13 @@ class Pages(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if path.startswith("/keyboard/"):
-            self.server.keyboard[path.split("/")[-1]] = time.monotonic()
+        if path.startswith("/keyboard/") or path == "/editor/0":
+            if path.startswith("/keyboard/"):
+                self.server.keyboard[path.split("/")[-1]] = time.monotonic()
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            if path == "/keyboard/0":
+            if path in ("/keyboard/0", "/editor/0"):
                 self.wfile.write(self.server.draft_action.encode())
             return
         if path.startswith("/draft/"):
@@ -83,20 +85,26 @@ class Pages(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", "fixture=shared; Path=/; Max-Age=86400")
         self.end_headers()
         self.wfile.write(b'<!doctype html><title>Hangar fixture</title><textarea aria-label="Draft"></textarea><script>requestAnimationFrame(()=>requestAnimationFrame(()=>fetch("/ready"+location.pathname)));addEventListener("focus",()=>requestAnimationFrame(()=>fetch("/focus"+location.pathname)));addEventListener("resize",()=>requestAnimationFrame(()=>fetch("/resize"+location.pathname)))</script>')
-        if self.server.verify:
-            self.wfile.write(b"""<script>
+        if self.server.verify and (self.server.keyboard_focus or path == "/0"):
+            # A background edit exercises unload protection without claiming
+            # that macOS delivered any keystrokes or activated the window.
+            self.wfile.write(b"<script>const focusRequired = " +
+                             (b"true;" if self.server.keyboard_focus else b"false;"))
+            self.wfile.write(b"""
             const editor = document.querySelector("textarea");
             let last = "";
+            async function checkEditor() {
+              if (focusRequired && !document.hasFocus()) return;
+              const path = focusRequired ? "/keyboard" + location.pathname : "/editor/0";
+              const action = await (await fetch(path)).text();
+              if (!action || action === last) return;
+              last = action;
+              if (action === "edit") editor.value = "unsaved";
+              if (editor.value === "unsaved") fetch("/draft/" + action);
+            }
             setInterval(() => {
-              if (!document.hasFocus()) return;
-              requestAnimationFrame(async () => {
-                if (!document.hasFocus()) return;
-                const action = await (await fetch("/keyboard" + location.pathname)).text();
-                if (!action || action === last) return;
-                last = action;
-                if (action === "edit") editor.value = "unsaved";
-                if (editor.value === "unsaved") fetch("/draft/" + action);
-              });
+              if (!focusRequired) checkEditor();
+              else if (document.hasFocus()) requestAnimationFrame(checkEditor);
             }, 150);
             </script>""")
 
@@ -157,10 +165,21 @@ def process_sample(pid):
             cpu[child]=seconds
     return resident,cpu
 
-def run_app(app,home,profiles,server,count,verify=False,*,is_native):
-    profile=profiles[is_native]
+def footprint_pids(pids):
+    # rusage_info_v2. Darwin charges physical footprint per task. Summing RSS
+    # also counts shared Chromium library pages again for every helper.
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    physical = []
+    for pid in pids:
+        info = (ctypes.c_uint64 * 20)()
+        if lib.proc_pid_rusage(int(pid), 2, ctypes.byref(info)) == 0:
+            physical.append(info[9])  # 16-byte UUID followed by eight UInt64 fields.
+    return round(sum(physical)/1048576, 1) if len(physical) == len(pids) else None
+
+def run_app(app, home, profile, server, count, *, verify, keyboard_focus):
     server.seen.clear()
     server.verify = verify
+    server.keyboard_focus = keyboard_focus
     server.keyboard.clear()
     server.rendered.clear()
     server.focused.clear()
@@ -168,8 +187,7 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
     server.initial_cookie = ""
     server.draft_action = ""
     executable=plistlib.loads((app/"Contents/Info.plist").read_bytes())["CFBundleExecutable"]
-    run_env=dict(os.environ,CFFIXED_USER_HOME=str(home),HANGAR_USER_DATA=str(profile))
-    run_env.pop("ELECTRON_RUN_AS_NODE",None)
+    run_env = dict(os.environ, CFFIXED_USER_HOME=str(home))
     path=profile/"control.sock"
     started=time.monotonic()
     with (home/"launch.log").open("ab") as log:
@@ -183,7 +201,8 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
             assert len(state["services"])==5 and state["activeWorkspaceId"]=="test"
             packet(path,dict(type="show-window"))
             if verify:
-                if not home.name.startswith("hg-bench-"):
+                metrics["sidebar_button"] = None
+                if keyboard_focus:
                     def compact():
                         outer=json.loads((profile/"workspace.json").read_text())
                         return json.loads(outer["workspace"])["config"]["preferences"].get("appearance",{}).get("compactRail",False)
@@ -192,9 +211,16 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
                     metrics["sidebar_button"]=pressed
                     if pressed=="pressed":wait(lambda:compact()!=old,proc,"sidebar toggle persistence")
                 assert not any(k in json.dumps(state) for k in ["databaseKey","inputJson","bodyText"])
-                before=len(server.rendered["1"])
-                packet(path,dict(type="reload-service",serviceId="fixture-1"))
-                wait(lambda:len(server.rendered["1"])>before,proc,"second connection reload")
+                # A shortcut can close its socket while another pane publishes
+                # its loading state. Every requested page should reload once.
+                targets = range(4) if count == 4 else [1]
+                before = {str(i): len(server.rendered[str(i)]) for i in targets}
+                for i in targets:
+                    packet(path, dict(type="reload-service", serviceId=f"fixture-{i}"))
+                wait(lambda: all(len(server.rendered[k]) > n for k, n in before.items()),
+                     proc, "reload requested panes")
+                assert all(len(server.rendered[k]) == n + 1 for k, n in before.items())
+                metrics["reloaded_panes"] = len(before)
                 assert "fixture=shared" in server.rendered["1"][-1]
                 assert "fixture=shared" not in server.rendered["2"][-1]
                 packet(path,dict(type="open-inbox"),error=True)
@@ -222,13 +248,15 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
                 frame_switches.append(round((server.focused[str(i)]-start)*1000) if server.focused.get(str(i),0)>=start else None)
             metrics["warm_focus_poll_ms"]=switches[2:]
             metrics["warm_page_focus_frame_ms"]=frame_switches[2:]
-            if verify:
+            if verify and keyboard_focus:
                 for i in [1,0]:
                     packet(path,dict(type="focus-service",serviceId=f"fixture-{i}"))
                     start = time.monotonic()
                     wait(lambda:server.keyboard.get(str(i),0) > start,proc,
                          f"document.hasFocus() in fixture-{i}",seconds=3)
                 metrics["document_keyboard_focus"] = [1,0]
+            elif verify:
+                metrics["document_keyboard_focus"] = None
             if count == 4:
                 resize_frames = []
                 for _ in range(2):
@@ -240,7 +268,7 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
                     frame = server.resized.get("0", 0)
                     resize_frames.append(round((frame-start)*1000) if frame >= start else None)
                 metrics["pane_maximise_restore_frame_ms"] = resize_frames
-            if not verify or home.name.startswith("hg-bench-"):
+            if not verify:
                 started_resize=time.monotonic()
                 change=subprocess.check_output([str(CONTRACT),"resize",str(proc.pid),str(app)],text=True).strip()
                 if change=="resized":
@@ -304,10 +332,14 @@ def run_app(app,home,profiles,server,count,verify=False,*,is_native):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native",type=Path,default=NATIVE,help="Native candidate bundle to exercise")
-    parser.add_argument("--compare",type=Path)
+    parser.add_argument("--benchmark", action="store_true", help="Measure one and four panes without editing or restarting")
     parser.add_argument("--rounds",type=int,default=1)
+    parser.add_argument("--without-focus", action="store_true",
+                        help="Check drafts and restart using a background edit. Skip keyboard focus and external sidebar input.")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
     candidate=args.native.resolve()
     server=FixtureServer(("127.0.0.1",0),Pages)
     server.seen=set()
@@ -319,31 +351,34 @@ def main():
     results=[]
     try:
         for n in range(args.rounds):
-            for count in ([1,4] if args.compare else [4]):
-                for app in ([args.compare.resolve(),candidate] if args.compare else [candidate]):
-                    with temporary_home(bool(args.compare)) as home:
-                        native=home/"Library/Application Support/Hangar Native"
-                        electron=home/"electron"
-                        for p in (native,electron):p.mkdir(parents=True)
-                        config=electron/"config.json"
-                        config.write_text(json.dumps(fixture(server.server_port,count)))
-                        profile=native/"workspace.json"
-                        subprocess.run([str(CONTRACT),str(candidate/"Contents/Resources/catalog.json"),str(config),str(profile)],check=True)
-                        try:
-                            metrics=run_app(app,home,{True:native,False:electron},server,count,verify=not args.compare,is_native=app==candidate)
-                            if not args.compare:
-                                resumed=run_app(app,home,{True:native,False:electron},server,count,verify=True,is_native=True)
-                                assert resumed["layout"]==4 and "fixture=shared" in server.initial_cookie, "Lost persistent browser store on restart"
-                                metrics["restart"] = {
-                                    "document_keyboard_focus": resumed["document_keyboard_focus"],
-                                    "sidebar_button": resumed["sidebar_button"],
-                                    "shared_cookie_recovered": True,
-                                }
-                            results.append(dict(app="native" if app==candidate else "electron",round=n+1,**metrics))
-                            args.output.write_text(json.dumps(results,indent=2)+"\n")
-                        except Exception:
-                            # Only the synthetic fixture and diagnostic messages are involved.
-                            if (home/"launch.log").exists():print((home/"launch.log").read_bytes()[-4000:].decode(errors="replace"),flush=True)
-                            raise
+            for count in ([1, 4] if args.benchmark else [4]):
+                with temporary_home(args.benchmark) as home:
+                    profile = home / "Library/Application Support/Hangar Native"
+                    profile.mkdir(parents=True)
+                    config = home / "fixture.json"
+                    config.write_text(json.dumps(fixture(server.server_port, count)))
+                    subprocess.run([CONTRACT, candidate / "Contents/Resources/catalog.json", config,
+                                    profile / "workspace.json"], check=True)
+                    try:
+                        metrics = run_app(candidate, home, profile, server, count,
+                                          verify=not args.benchmark, keyboard_focus=not args.without_focus)
+                        if not args.benchmark:
+                            resumed = run_app(candidate, home, profile, server, count,
+                                              verify=True, keyboard_focus=not args.without_focus)
+                            assert resumed["layout"] == count and "fixture=shared" in server.initial_cookie, (
+                                "Lost persistent browser store on restart")
+                            metrics["restart"] = {
+                                "document_keyboard_focus": resumed["document_keyboard_focus"],
+                                "sidebar_button": resumed["sidebar_button"],
+                                "shared_cookie_recovered": True,
+                            }
+                        results.append(dict(app="native", round=n+1, **metrics))
+                        args.output.write_text(json.dumps(results, indent=2) + "\n")
+                    except Exception:
+                        # Only the synthetic fixture and diagnostic messages are involved.
+                        log = home / "launch.log"
+                        if log.exists():
+                            print(log.read_bytes()[-4000:].decode(errors="replace"), flush=True)
+                        raise
     finally:server.shutdown();server.server_close()
 if __name__=="__main__":main()

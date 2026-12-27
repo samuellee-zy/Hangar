@@ -123,7 +123,7 @@ private func git(_ repo: URL, _ args: [String], optional: Bool = false) async th
           (info.fileSize ?? .max) <= 32 * 1024 * 1024
         else { throw LabError("Invalid configuration file in clone.") }
         let data = try String(contentsOf: file, encoding: .utf8)
-        // Apply the same portable-field projection before comparing with an Electron export.
+        // Apply the same portable-field projection before comparing with a workspace export.
         remote = try canonicalJSON(
           lab.profile.core.importConfig(configJson: data).exportConfig(portable: true))
       } else {

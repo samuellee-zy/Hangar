@@ -1,20 +1,39 @@
 #!/bin/bash
 # Sourced by build.sh after the shared host resources and plist are in place.
-cef_version='158.0.3+g8c29be2+chromium-158.0.8127.18'
-archive="cef_binary_${cef_version}_macosarm64_minimal"
-sdk="$out/cef-sdk/$archive"
+cef_version=$(plutil -extract version raw chromium/cef.json)
+cef_api=$(plutil -extract api raw chromium/cef.json)
+cef_digest=$(plutil -extract sha256 raw chromium/cef.json)
+case "$(plutil -extract channel raw chromium/cef.json)" in
+  stable) cef_suffix='' ;;
+  beta) cef_suffix='_beta' ;;
+  *) echo "Unknown CEF distribution channel" >&2; exit 1 ;;
+esac
+archive="cef_binary_${cef_version}_macosarm64${cef_suffix}_minimal"
+sdk="$out/cef-sdk/$cef_digest/$archive"
 if [[ ! -d "$sdk/Release" ]]; then
-  mkdir -p "$out/cef-sdk"
-  curl -fLsS "https://cef-builds.spotifycdn.com/$archive.tar.bz2" -o "$out/cef-sdk/cef.tar.bz2"
-  echo "eb4877f894615c0f1b806b699c74d19c476696f7716daee22811b883a9e8441f  $out/cef-sdk/cef.tar.bz2" | shasum -a 256 -c -
-  tar -xjf "$out/cef-sdk/cef.tar.bz2" -C "$out/cef-sdk"
+  mkdir -p "$out/cef-sdk/$cef_digest"
+  (
+    stage=$(mktemp -d "$out/cef-sdk/.download.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    curl -fLsS --proto '=https' --proto-redir '=https' --retry 3 \
+      "https://cef-builds.spotifycdn.com/$archive.tar.xz" -o "$stage/cef.tar.xz"
+    echo "$cef_digest  $stage/cef.tar.xz" | shasum -a 256 -c -
+    tar -xf "$stage/cef.tar.xz" -C "$stage"
+    test -d "$stage/$archive/Release"
+    mv "$stage/$archive" "$sdk"
+  )
 fi
-wrapper_key=$( { xcrun clang++ --version; xcrun --show-sdk-version; shasum -a 256 chromium/build-wrapper.py; } | shasum -a 256 | cut -c1-16)
+wrapper_key=$( { xcrun clang++ --version; xcrun --show-sdk-version; shasum -a 256 chromium/build-wrapper.py chromium/cef.json; } | shasum -a 256 | cut -c1-16)
 obj="$out/cef-wrapper/$cef_version-$wrapper_key"
-python3 chromium/build-wrapper.py "$sdk" "$obj"
+python3 chromium/build-wrapper.py "$sdk" "$obj" "$cef_api"
 echo "$obj" > "$out/cef-object-path"
-flags=(-arch arm64 -mmacosx-version-min=26.0 -std=c++20 -DCEF_API_VERSION=15800 -DNDEBUG -fno-rtti -fobjc-arc -I "$sdk")
-xcrun clang++ "${flags[@]}" -c chromium/Chromium.mm -o "$obj/Chromium.o"
+flags=(-arch arm64 -mmacosx-version-min=26.0 -std=c++20 "-DCEF_API_VERSION=$cef_api" -DNDEBUG -fno-rtti -fobjc-arc -I "$sdk")
+browser_object="$obj/Chromium.o"
+if [[ "${1:-}" == --fixture ]]; then
+  flags+=(-DHANGAR_FIXTURE)
+  browser_object="$obj/ChromiumFixture.o"
+fi
+xcrun clang++ "${flags[@]}" -c chromium/Chromium.mm -o "$browser_object"
 xcrun clang++ "${flags[@]}" -c chromium/Filters.mm -o "$obj/Filters.o"
 node chromium/bundle-filters.mjs "$resources"
 node chromium/bundle-filters.mjs "$resources" push
@@ -64,5 +83,5 @@ plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist"
 plutil -replace CFBundleName -string "$executable" "$plist"
 plutil -replace CFBundleExecutable -string "$executable" "$plist"
 plutil -replace NSPrincipalClass -string HGApplication "$plist"
-swift_args=(-D CEF_COMPARISON -import-objc-header chromium/Chromium.h chromium/ChromiumPane.swift chromium/SleepingEndpoints.swift "$obj/Chromium.o" "$obj/Filters.o" "$obj/cef-wrapper.a" -lc++ -framework AVFoundation -framework JavaScriptCore)
+swift_args=(-D CEF_COMPARISON -import-objc-header chromium/Chromium.h chromium/ChromiumPane.swift chromium/SleepingEndpoints.swift "$browser_object" "$obj/Filters.o" "$obj/cef-wrapper.a" -lc++ -framework AVFoundation -framework JavaScriptCore)
 swift_args+=(push/*.swift)

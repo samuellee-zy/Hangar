@@ -1,5 +1,5 @@
 // Uses an isolated temporary simulator. Tests language/runtime compatibility, not mobile product readiness.
-import { build } from 'vite';
+import { rolldown } from 'rolldown';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,8 +10,12 @@ const env = { ...process.env, DEVELOPER_DIR: process.env.DEVELOPER_DIR || '/Appl
 const run = (...args) => execFileSync('xcrun', args, { env, encoding: 'utf8', timeout: 180_000 }).trim();
 let device;
 try {
-  await build({ configFile: false, logLevel: 'error', build: { target: 'es2022', minify: false, outDir: path.join(directory, 'js'),
-    lib: { entry: path.resolve('spikes/mobile-contract/probe.ts'), formats: ['iife'], name: 'HangarProbe', fileName: () => 'probe.js' } } });
+  const bundle = await rolldown({ input: 'spikes/mobile-contract/probe.ts', platform: 'neutral' });
+  try {
+    await bundle.write({ file: path.join(directory, 'js', 'probe.js'), format: 'iife', name: 'HangarProbe' });
+  } finally {
+    await bundle.close();
+  }
   const runtime = JSON.parse(run('simctl', 'list', 'runtimes', '--json')).runtimes.find((r) => r.isAvailable && r.name === 'iOS 26.5');
   if (!runtime) throw new Error('Install the iOS 26.5 simulator runtime before running this probe.');
   const sdk = run('--sdk', 'iphonesimulator', '--show-sdk-path');

@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hangar · Connection checks, 26 December 2026</title>
+<style>
+:root {--desk:#f5f3ee;--panel:#fbfaf6;--ink:#202022;--detail:#474740;--rule:#dad7ce;--accent:#536914;--warn:#913c08;--hover:#f1f1e6}
+@media(prefers-color-scheme:dark){:root{--desk:#202022;--panel:#29292b;--ink:#fafaf6;--detail:#cecec7;--rule:#46464a;--accent:#baec47;--warn:#ffb575;--hover:#33342f}}
+@media(prefers-color-scheme:dark){img[src$="/x.svg"],img[src$="/github.svg"],img[src$="/linear.svg"]{filter:invert(1)}}
+@media(prefers-contrast:more){:root{--detail:var(--ink);--rule:var(--ink)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:var(--ink);font:15px/1.48 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+main{max-width:1220px;padding:clamp(16px,4vw,48px);margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;border-bottom:1px solid var(--rule);padding-bottom:14px;color:var(--detail);font-size:14px}
+header strong{font-size:16px;color:var(--ink)}
+h1{color:var(--ink);font-size:clamp(28px,3.35vw,46px);font-weight:650;line-height:1.1;letter-spacing:-.032em;margin:30px 0 12px;text-wrap:balance}
+p{max-width:80ch;margin:8px 0;color:var(--detail)}
+h1 span,summary,a{color:var(--accent)}
+summary{width:fit-content;cursor:pointer;font-weight:550}
+details{margin:16px 0 24px}
+details p{font-size:14px;max-width:88ch}
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--desk);padding:12px 14px;border:1px solid var(--rule);margin-bottom:-1px;position:sticky;z-index:1;top:0}
+input,select,button{font:inherit;color:inherit;background:var(--panel);min-height:42px;border:1px solid var(--rule);border-radius:5px;padding:8px 12px}
+input{min-width:130px;flex:1;max-width:400px}
+input::placeholder{color:var(--detail);opacity:1}
+option{color:var(--ink);background:var(--panel)}
+select,button{cursor:pointer}
+button{color:var(--accent);font-weight:600}
+button:hover{background:var(--hover)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+output{margin-left:auto;color:var(--detail);font-size:14px;font-variant-numeric:tabular-nums}
+table{width:100%;background:var(--panel);text-align:left;border-collapse:collapse;font-size:14px;table-layout:fixed;border:1px solid var(--rule)}
+th,td{padding:14px;border-bottom:1px solid var(--rule);font-weight:400;overflow-wrap:anywhere}
+th{font-weight:600}
+thead th{color:var(--detail);font-size:13px;background:var(--desk);padding-block:10px}
+thead th:nth-child(1){width:24%}
+thead th:nth-child(2){width:22%}
+thead th:nth-child(3){width:10%}
+.name{display:flex;align-items:center;gap:12px}
+.name>div{min-width:0}
+.name>div,td>span{color:var(--ink)}
+img,.initial{flex-shrink:0}
+.initial{font-size:12px;min-width:22px;color:var(--detail);text-align:center}
+small{display:block;color:var(--detail);font-size:12px;font-weight:400;margin-top:1px}
+.code{font-variant-numeric:tabular-nums}
+.warn{font-weight:600;color:var(--warn)}
+.name .warn{font-size:12px;margin-left:4px}
+td:last-child{color:var(--detail)}
+td details{margin:6px 0 0}
+td summary{padding:3px 0;scroll-margin-top:100px}
+td details strong{color:var(--ink);font-weight:600}
+td details p:last-child{margin-bottom:0}
+tr:hover{background:var(--hover)}
+#empty{margin:24px auto;text-align:center}
+footer{color:var(--detail);margin-top:18px;font-size:13px}
+@media(max-width:790px){
+ .controls{position:static} input{max-width:none;flex-basis:100%}
+ table,tbody{display:block} thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ tr:not([hidden]){display:grid;grid-template-columns:1fr auto;padding:14px;gap:10px 14px;border-bottom:1px solid var(--rule)}
+ th,td{padding:0;border:0}
+ th,td:last-child{grid-column:1/-1}
+ .code:before{content:'HTTP ';font-size:12px;color:var(--detail)}
+}
+@media(max-width:430px){body{font-size:14px}select{flex:1;min-width:0}output{margin-left:0;flex-basis:100%}}
+@media print{.controls,details{display:none}tr{break-inside:avoid}main{padding:0}table{font-size:10pt}}
+</style>
+<main>
+<header><strong>Hangar &nbsp; / &nbsp; Connection checks</strong><span>Mac 0.2.5 · Build 8 &nbsp; / &nbsp; 26 December 2026</span></header>
+<h1><span>73 of 73</span> start pages loaded</h1>
+<p>Hangar showed 32 sign-in forms, 12 sign-in links and 28 other pages with content. Yahoo Mail asked for human verification. These checks used empty profiles and stopped before entering credentials.</p>
+<p><strong class="warn">Personal trial.</strong> This build uses Chromium 160 beta. Keep a recovery copy before you move an existing profile. See the <a href="connection-readiness.md">build review</a>.</p>
+<details><summary>How to read the results</summary>
+<p>Each row represents one catalog entry. Jira and Confluence share a URL, giving 72 distinct addresses across 49 provider groups. The browser column shows the visible cue and final host in Hangar’s Chromium browser. Every main document returned HTTP 200. An initial page can still be a marketing site, a sign-in challenge or a service with limited features.</p>
+<p>The HTTP column gives the final response to a separate HTTPS request without cookies. Six sites rejected this request with 403 or 417. In Hangar, all six rendered a page. The last column is a suggested follow-up for each app. No completed account sign-ins, calls or messages are claimed here.</p>
+<p>The embedded browser check started at 22:53 UTC. The direct HTTPS check started at 22:58 UTC. Both used the same 73 entries as the locally signed app. Search and filters run offline.</p>
+<p>The X and Teams sign-in forms appeared after 1.59 and 2.91 seconds respectively. Timing varies with the browser, connection and provider. A page response alone cannot confirm that an account can sign in.</p>
+<p>In separate local tests, all 73 apps recovered from five simulated errors (401, 403, 404, 429 and 503) with their existing profiles. Test logins survived restart and stayed signed out after expiry. Only Gmail and Calendar shared a test profile.</p>
+<p>Catalog SHA-256 &nbsp; <code style="overflow-wrap:anywhere">728eb5c0faa291d259b5d4193a2400957377d85033dfb5f93ff134e83a9bcec6</code></p>
+</details>
+<div class="controls" role="search" aria-label="Filter checked connections">
+<input id="query" aria-label="Search apps, providers or domains" type="search" placeholder="Find an app, provider or domain" autocomplete="off" spellcheck="false">
+<select id="kind" aria-label="Filter by result">
+<option value="">All results</option>
+<option value="sign-in-form">Sign-in form · 32</option>
+<option value="sign-in-link">Sign-in link · 12</option>
+<option value="content">Page content · 28</option>
+<option value="verification">Verification · 1</option>
+<option value="http">HTTP refused · 6</option>
+<option value="limits">Service limitations · 4</option>
+</select>
+<button id="clear" type="button">Reset</button>
+<output aria-live="polite" id="total">73 apps</output>
+</div>
+<table aria-label="Public page evidence and recommended next test">
+<thead><tr><th scope="col">App and start host</th><th scope="col">Hangar browser</th><th scope="col">HTTP</th><th scope="col">What to check next</th></tr></thead>
+<tbody>
+<tr data-match="gmail google https://mail.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/gmail.svg"><div>Gmail<small>mail.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Finish a work sign-in in Gmail, then open Calendar with the same Google profile.
+    <details><summary>Okta Verify and FastPass</summary>
+      <p><strong>Verify won’t open.</strong> In build 8, start from the existing Gmail connection. On your organization’s Okta page, check the hostname and choose <strong>Open Okta Verify</strong>. Return to Hangar and choose FastPass.</p>
+      <p><strong>FastPass requires network permission.</strong> A saved block can survive an update. Choose <strong>Reset FastPass permission</strong>, then <strong>… → Reload</strong>. Retry FastPass and allow access only for your organization’s site during a sign-in you started.</p>
+      <p><strong>Already verified in another browser?</strong> That login stays in the other browser. Start a fresh request in Hangar. If your organization requires a managed browser, continue there.</p>
+      <p>All 20 simulated cases passed. A separate restart test covered a saved block. On 27 December the account owner confirmed sign-in worked after clearing the block. <a href="../connections.md#google-workspace-with-okta">Read the sign-in guide</a>.</p>
+    </details>
+  </td>
+</tr>
+<tr data-match="gcal google https://calendar.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-calendar.svg"><div>Calendar<small>calendar.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open an event and a Meet link from each profile. Check reminders and the chosen meeting account.</td>
+</tr>
+<tr data-match="gdrive google https://drive.google.com/drive/home" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-drive.svg"><div>Drive<small>drive.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Switch Google accounts, then follow a shared file link. Confirm a single browser window opens.</td>
+</tr>
+<tr data-match="teams microsoft https://teams.microsoft.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-teams.svg"><div>Teams<small>teams.microsoft.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>login.microsoftonline.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open an invite while Teams sleeps. Choose between two work accounts, then check camera and mic denial.</td>
+</tr>
+<tr data-match="slack slack https://app.slack.com/client" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/slack.svg"><div>Slack<small>app.slack.com</small></div></div></th>
+  <td><span>Page content</span><small>app.slack.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Switch workspaces with an unsent message. Check huddle controls, reconnect and a shared file link.</td>
+</tr>
+<tr data-match="notion notion https://www.notion.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/notion.svg"><div>Notion<small>www.notion.com</small></div></div></th>
+  <td><span>Page content</span><small>www.notion.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Reopen the correct workspace after SSO. Check page selection and an unsaved edit after a switch.</td>
+</tr>
+<tr data-match="linear linear https://linear.app/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/linear.svg"><div>Linear<small>linear.app</small></div></div></th>
+  <td><span>Sign-in link</span><small>linear.app</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open a direct issue link, switch teams and resume an unsent comment.</td>
+</tr>
+<tr data-match="figma figma https://www.figma.com/files" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/figma.svg"><div>Figma<small>www.figma.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>www.figma.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Verify the file picker, canvas controls and keyboard shortcuts after returning to a design.</td>
+</tr>
+<tr data-match="salesforce salesforce https://login.salesforce.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/salesforce.svg"><div>Salesforce<small>login.salesforce.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>login.salesforce.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check a company sign-in domain and return to the original record after session expiry.</td>
+</tr>
+<tr data-match="discord discord https://discord.com/app" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/discord.svg"><div>Discord<small>discord.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>discord.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the server picker and permission denial before joining a voice channel.</td>
+</tr>
+<tr data-match="telegram telegram https://web.telegram.org/a/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/telegram.svg"><div>Telegram<small>web.telegram.org</small></div></div></th>
+  <td><span>Page content</span><small>web.telegram.org</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Pair a test device, restart Hangar and check that sign-out affects only that profile.</td>
+</tr>
+<tr data-match="whatsapp whatsapp https://web.whatsapp.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/whatsapp.svg"><div>WhatsApp<small>web.whatsapp.com</small></div></div></th>
+  <td><span>Page content</span><small>web.whatsapp.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Link a phone, reopen Hangar and check unread counts. Test message access separately.</td>
+</tr>
+<tr data-match="signal signal https://signal.org/" data-status="content limits">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/signal.svg"><div>Signal <span class="warn">Limited</span><small>signal.org</small></div></div></th>
+  <td><span>Page content</span><small>signal.org</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Confirm the download page opens. Use the installed Signal client for conversations.</td>
+</tr>
+<tr data-match="zoom zoom https://app.zoom.us/wc/home" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/zoom.svg"><div>Zoom<small>app.zoom.us</small></div></div></th>
+  <td><span>Page content</span><small>app.zoom.us</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the web meeting lobby, sound test and the choice to stay in the browser.</td>
+</tr>
+<tr data-match="meet google https://meet.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-meet.svg"><div>Meet<small>meet.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Join a test room with the intended Google profile and exercise camera and mic denial.</td>
+</tr>
+<tr data-match="messenger facebook https://www.facebook.com/messages/ facebook" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/facebook-messenger.svg"><div>Messenger<small>www.facebook.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>www.facebook.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the Facebook sign-in and encrypted history prompt, then resume a draft.</td>
+</tr>
+<tr data-match="gchat google https://chat.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-chat.svg"><div>Google Chat<small>chat.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open a space with the same Google profile as Gmail. Test a shared Drive link and unread badges.</td>
+</tr>
+<tr data-match="element element https://app.element.io/ matrix riot" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/element.svg"><div>Element<small>app.element.io</small></div></div></th>
+  <td><span>Sign-in link</span><small>app.element.io</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Select the intended homeserver and check device verification after restart.</td>
+</tr>
+<tr data-match="gmessages google https://messages.google.com/web/conversations" data-status="content limits">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Ms</span><div>Google Messages<small>messages.google.com</small></div></div></th>
+  <td><span>Page content</span><small>messages.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Pair an Android phone and check reconnect after the phone goes offline.</td>
+</tr>
+<tr data-match="gvoice google https://voice.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">GV</span><div>Google Voice<small>voice.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Confirm account eligibility and microphone permission. Check the calls list after reconnect.</td>
+</tr>
+<tr data-match="webex webex https://web.webex.com/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Wx</span><div>Webex<small>web.webex.com</small></div></div></th>
+  <td><span>Page content</span><small>web.webex.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the meeting lobby, device selection and return from a cancelled join.</td>
+</tr>
+<tr data-match="jira atlassian https://start.atlassian.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/jira.svg"><div>Jira<small>start.atlassian.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>id.atlassian.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Select the right Atlassian site, then open an issue in the same organization as Confluence.</td>
+</tr>
+<tr data-match="confluence atlassian https://start.atlassian.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/confluence.svg"><div>Confluence<small>start.atlassian.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>id.atlassian.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Choose a site from the Atlassian launcher. Check editor recovery after switching panes.</td>
+</tr>
+<tr data-match="github github https://github.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/github.svg"><div>GitHub<small>github.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>github.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Finish organization SSO, reopen a private repository and check a draft review stays local.</td>
+</tr>
+<tr data-match="gitlab gitlab https://gitlab.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/gitlab.svg"><div>GitLab<small>gitlab.com</small></div></div></th>
+  <td><span>Page content</span><small>about.gitlab.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Find sign-in from the public site. Verify a project link and a draft merge request comment.</td>
+</tr>
+<tr data-match="asana asana https://app.asana.com/" data-status="sign-in-form http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/asana.svg"><div>Asana<small>app.asana.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.asana.com</small></td>
+  <td class="code"><span class="warn">403</span></td>
+  <td>Check a workspace invitation, browser sign-in and an unsent task description.</td>
+</tr>
+<tr data-match="trello atlassian https://trello.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/atlassian-trello.svg"><div>Trello<small>trello.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>trello.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Confirm the Atlassian identity, navigate to a board and check drag and keyboard controls.</td>
+</tr>
+<tr data-match="clickup clickup https://app.clickup.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/clickup.svg"><div>ClickUp<small>app.clickup.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.clickup.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the workspace chooser and an unsent task comment after returning from another app.</td>
+</tr>
+<tr data-match="monday monday https://auth.monday.com/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Mo</span><div>Monday<small>auth.monday.com</small></div></div></th>
+  <td><span>Page content</span><small>auth.monday.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the account subdomain and return to a board after single sign-on.</td>
+</tr>
+<tr data-match="airtable airtable https://airtable.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/airtable.svg"><div>Airtable<small>airtable.com</small></div></div></th>
+  <td><span>Page content</span><small>www.airtable.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open a base and test keyboard navigation and focus after editing a cell in a test table.</td>
+</tr>
+<tr data-match="miro miro https://miro.com/app/dashboard/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/miro.svg"><div>Miro<small>miro.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>miro.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the team chooser, zoom and pan, then resume the same board after switching.</td>
+</tr>
+<tr data-match="loom loom https://www.loom.com/looms/videos" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Lo</span><div>Loom<small>www.loom.com</small></div></div></th>
+  <td><span>Page content</span><small>www.loom.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open the video library and test playback. Verify permission denial before attempting a recording.</td>
+</tr>
+<tr data-match="dropbox dropbox https://www.dropbox.com/home" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/dropbox.svg"><div>Dropbox<small>www.dropbox.com</small></div></div></th>
+  <td><span>Page content</span><small>www.dropbox.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Reopen a folder and cancel a test download. Check a shared file opens once.</td>
+</tr>
+<tr data-match="bitbucket atlassian https://bitbucket.org/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Bb</span><div>Bitbucket<small>bitbucket.org</small></div></div></th>
+  <td><span>Page content</span><small>bitbucket.org</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Select the right Atlassian workspace and open a pull request after a restart.</td>
+</tr>
+<tr data-match="azuredevops microsoft https://aex.dev.azure.com/me" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">AD</span><div>Azure DevOps<small>aex.dev.azure.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>login.microsoftonline.com</small></td>
+  <td class="code"><span>203</span></td>
+  <td>Choose the intended organization and check tenant sign-in and a direct work item link.</td>
+</tr>
+<tr data-match="hubspot hubspot https://app.hubspot.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">HS</span><div>HubSpot<small>app.hubspot.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>app.hubspot.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Select the correct portal, follow a record link and check a draft note.</td>
+</tr>
+<tr data-match="intercom intercom https://app.intercom.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">IC</span><div>Intercom<small>app.intercom.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.intercom.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open the workspace picker and check assignment filters and an unsent reply.</td>
+</tr>
+<tr data-match="front front https://app.frontapp.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Fr</span><div>Front<small>app.frontapp.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.frontapp.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Switch between shared inboxes and verify an unsent reply stays with its conversation.</td>
+</tr>
+<tr data-match="canva canva https://www.canva.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Ca</span><div>Canva<small>www.canva.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>www.canva.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Confirm team selection and resume the same design after a pane switch.</td>
+</tr>
+<tr data-match="gdocs google https://docs.google.com/document/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-docs.svg"><div>Docs<small>docs.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check a Google profile opens the correct document list. Review link handoff from chat.</td>
+</tr>
+<tr data-match="gsheets google https://docs.google.com/spreadsheets/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-sheets.svg"><div>Sheets<small>docs.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Test cell editing and app keyboard shortcuts in a disposable spreadsheet.</td>
+</tr>
+<tr data-match="gslides google https://docs.google.com/presentation/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-slides.svg"><div>Slides<small>docs.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check presentation mode and restore the previous pane layout after exiting.</td>
+</tr>
+<tr data-match="gkeep google https://keep.google.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-keep.svg"><div>Keep<small>keep.google.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>accounts.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open notes in each profile and verify device sync with a disposable note.</td>
+</tr>
+<tr data-match="outlook microsoft https://outlook.office.com/mail/" data-status="sign-in-form http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-outlook.svg"><div>Outlook<small>outlook.office.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>login.microsoftonline.com</small></td>
+  <td class="code"><span class="warn">417</span></td>
+  <td>Check organization sign-in, the mailbox selector, an unsent draft and a Teams invite.</td>
+</tr>
+<tr data-match="onedrive microsoft https://onedrive.live.com/login/" data-status="content http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-onedrive.svg"><div>OneDrive<small>onedrive.live.com</small></div></div></th>
+  <td><span>Page content</span><small>onedrive.live.com</small></td>
+  <td class="code"><span class="warn">403</span></td>
+  <td>Check the intended personal or work drive, then test shared-file navigation.</td>
+</tr>
+<tr data-match="sharepoint microsoft https://www.office.com/launch/sharepoint" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-sharepoint.svg"><div>SharePoint<small>www.office.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>login.microsoftonline.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check tenant selection and a permission-restricted document without switching accounts.</td>
+</tr>
+<tr data-match="mstodo microsoft https://to-do.office.com/tasks/" data-status="content http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-to-do.svg"><div>To Do<small>to-do.office.com</small></div></div></th>
+  <td><span>Page content</span><small>to-do.office.com</small></td>
+  <td class="code"><span class="warn">417</span></td>
+  <td>Open a list with the same Microsoft profile as Outlook and check recovery when offline.</td>
+</tr>
+<tr data-match="m365 microsoft https://m365.cloud.microsoft/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">M3</span><div>Microsoft 365<small>m365.cloud.microsoft</small></div></div></th>
+  <td><span>Sign-in link</span><small>m365.cloud.microsoft</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Select a tenant and open an app from the launcher. Check that the intended profile follows.</td>
+</tr>
+<tr data-match="claude anthropic https://claude.ai/" data-status="sign-in-link http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/claude-ai.svg"><div>Claude<small>claude.ai</small></div></div></th>
+  <td><span>Sign-in link</span><small>claude.ai</small></td>
+  <td class="code"><span class="warn">403</span></td>
+  <td>Verify sign-in returns to the selected workspace and an unsent prompt survives a switch.</td>
+</tr>
+<tr data-match="chatgpt openai https://chatgpt.com/ openai gpt" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/chatgpt.svg"><div>ChatGPT<small>chatgpt.com</small></div></div></th>
+  <td><span>Page content</span><small>chatgpt.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check account and workspace selection and restore the unsent prompt after switching apps.</td>
+</tr>
+<tr data-match="gemini google https://gemini.google.com/app bard" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/google-gemini.svg"><div>Gemini<small>gemini.google.com</small></div></div></th>
+  <td><span>Page content</span><small>gemini.google.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check Google account choice, eligibility and an unsent prompt across a pane switch.</td>
+</tr>
+<tr data-match="copilot microsoft https://copilot.microsoft.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/microsoft-copilot.svg"><div>Copilot<small>copilot.microsoft.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>copilot.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Verify the intended personal or work destination and test returning from Microsoft login.</td>
+</tr>
+<tr data-match="perplexity perplexity https://www.perplexity.ai/" data-status="content http">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/perplexity.svg"><div>Perplexity<small>www.perplexity.ai</small></div></div></th>
+  <td><span>Page content</span><small>www.perplexity.ai</small></td>
+  <td class="code"><span class="warn">403</span></td>
+  <td>Check sign-in and an unsent query after a connection interruption.</td>
+</tr>
+<tr data-match="todoist todoist https://app.todoist.com/app/today" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/todoist.svg"><div>Todoist<small>app.todoist.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.todoist.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Restore the intended project, then test quick-add keyboard focus without saving a task.</td>
+</tr>
+<tr data-match="obsidian obsidian https://publish.obsidian.md/" data-status="content limits">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/obsidian.svg"><div>Obsidian <span class="warn">Limited</span><small>publish.obsidian.md</small></div></div></th>
+  <td><span>Page content</span><small>obsidian.md</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Open a published site. Use the local Obsidian app for a private vault.</td>
+</tr>
+<tr data-match="evernote evernote https://www.evernote.com/client/web" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/evernote.svg"><div>Evernote<small>www.evernote.com</small></div></div></th>
+  <td><span>Page content</span><small>accounts.evernote.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check sign-in returns to the web editor and that the notebook selection survives restart.</td>
+</tr>
+<tr data-match="protonmail proton https://mail.proton.me/ proton" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/proton-mail.svg"><div>Proton Mail<small>mail.proton.me</small></div></div></th>
+  <td><span>Sign-in form</span><small>account.proton.me</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Finish any mailbox unlock challenge and test an unsent encrypted draft after switching.</td>
+</tr>
+<tr data-match="fastmail fastmail https://app.fastmail.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/fastmail.svg"><div>Fastmail<small>app.fastmail.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.fastmail.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check two-factor sign-in, alias selection and the correct draft after returning.</td>
+</tr>
+<tr data-match="icloudmail apple https://www.icloud.com/mail/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">iC</span><div>iCloud Mail<small>www.icloud.com</small></div></div></th>
+  <td><span>Page content</span><small>www.icloud.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check Apple verification and the trusted-browser choice, then reopen the mailbox.</td>
+</tr>
+<tr data-match="yahoomail yahoo https://mail.yahoo.com/" data-status="verification">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Ya</span><div>Yahoo Mail<small>mail.yahoo.com</small></div></div></th>
+  <td><span class="warn">Verification</span><small>login.yahoo.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Complete the human verification step on Yahoo, then check the sign-in and mailbox.</td>
+</tr>
+<tr data-match="zohomail zoho https://mail.zoho.com/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Zo</span><div>Zoho Mail<small>mail.zoho.com</small></div></div></th>
+  <td><span>Sign-in link</span><small>www.zoho.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the account region and return to the correct inbox after login.</td>
+</tr>
+<tr data-match="hey hey https://app.hey.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">HE</span><div>HEY<small>app.hey.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.hey.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check sign-in, mailbox navigation and preservation of an unsent reply.</td>
+</tr>
+<tr data-match="tuta tuta https://app.tuta.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Tu</span><div>Tuta Mail<small>app.tuta.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>app.tuta.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check two-factor verification and encrypted mailbox unlock after a restart.</td>
+</tr>
+<tr data-match="instagram instagram https://www.instagram.com/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/instagram.svg"><div>Instagram<small>www.instagram.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>www.instagram.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the account selector and a direct message draft after switching apps.</td>
+</tr>
+<tr data-match="x x https://x.com/home twitter" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/x.svg"><div>X<small>x.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>x.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Try <strong>Play in Hangar</strong> on a quoted video. Check that Done returns to the same post.
+    <details><summary>When X can’t play a video</summary>
+      <p><strong>Look for Play in Hangar</strong> on the video in build 7 or later. This opens the Mac player over your timeline. X may still show its own Reload button.</p>
+      <p>Two public MP4 samples played in the Mac player. A live stream, a private clip or an expired link may have no playable version. <a href="../connections.md#play-a-video-on-x">Check playback options</a>.</p>
+    </details>
+  </td>
+</tr>
+<tr data-match="linkedin linkedin https://www.linkedin.com/feed/" data-status="sign-in-form">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/linkedin.svg"><div>LinkedIn<small>www.linkedin.com</small></div></div></th>
+  <td><span>Sign-in form</span><small>www.linkedin.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Verify the security challenge and an unsent message after switching profiles.</td>
+</tr>
+<tr data-match="reddit reddit https://www.reddit.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/reddit.svg"><div>Reddit<small>www.reddit.com</small></div></div></th>
+  <td><span>Page content</span><small>www.reddit.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the account menu, a community link and an unsent comment after a pane switch.</td>
+</tr>
+<tr data-match="bluesky bluesky https://bsky.app/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/bluesky.svg"><div>Bluesky<small>bsky.app</small></div></div></th>
+  <td><span>Page content</span><small>bsky.app</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check handle and server selection and restore an unsent post after switching.</td>
+</tr>
+<tr data-match="youtube google https://www.youtube.com/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">YT</span><div>YouTube<small>www.youtube.com</small></div></div></th>
+  <td><span>Page content</span><small>www.youtube.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Choose the intended channel and check playback continues while another pane is focused.</td>
+</tr>
+<tr data-match="ytmusic google https://music.youtube.com/" data-status="content">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">YM</span><div>YouTube Music<small>music.youtube.com</small></div></div></th>
+  <td><span>Page content</span><small>consent.youtube.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Review the consent screen and check audio, mute and background playback after sign-in.</td>
+</tr>
+<tr data-match="threads instagram https://www.threads.net/" data-status="sign-in-link">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Th</span><div>Threads<small>www.threads.net</small></div></div></th>
+  <td><span>Sign-in link</span><small>www.threads.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check the Instagram account choice and an unsent post after the domain redirect.</td>
+</tr>
+<tr data-match="mastodon mastodon https://mastodon.social/" data-status="content limits">
+  <th scope="row"><div class="name"><span class="initial" aria-hidden="true">Ma</span><div>Mastodon<small>mastodon.social</small></div></div></th>
+  <td><span>Page content</span><small>mastodon.social</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Verify the mastodon.social login. Add other servers as separate website connections.</td>
+</tr>
+<tr data-match="spotify spotify https://open.spotify.com/" data-status="content">
+  <th scope="row"><div class="name"><img decoding="async" width="22" height="22" alt="" src="../../assets/icons/spotify.svg"><div>Spotify<small>open.spotify.com</small></div></div></th>
+  <td><span>Page content</span><small>open.spotify.com</small></td>
+  <td class="code"><span>200</span></td>
+  <td>Check protected playback, device selection and background audio after switching.</td>
+</tr>
+</tbody>
+</table>
+<p id="empty" hidden>No matches. Try a shorter name or reset the filters.</p>
+<footer>Public landing pages only · This report excludes passwords, private URLs, personal account labels and page contents.</footer>
+</main>
+<script>
+const field = document.getElementById('query')
+const kind = document.getElementById('kind')
+const rows = Array.from(document.querySelectorAll('tbody tr'), el => ({
+  el, words: (el.dataset.match + ' ' + el.textContent).toLowerCase(),
+  service: el.dataset.match.split(' ')[0],
+  hosts: Array.from(el.querySelectorAll('small'), node => node.textContent.replace(/^www[.]/,'')),
+  status: el.dataset.status.split(' ')
+}))
+function update() {
+  const term = field.value.trim().toLowerCase()
+  const tokens = term.split(/\s+/)
+  const domain = term.replace(/^https?:[/][/]/,'').replace(/^www[.]/,'').split('/')[0]
+  const exactHost = rows.some(row => row.hosts.includes(domain))
+  let count = 0
+  for (const {el, service, words, status, hosts} of rows) {
+    const matches = exactHost ? hosts.includes(domain) : term === 'x' ? service === term : tokens.every(word => words.includes(word))
+    el.hidden = !matches || (kind.value !== '' && !status.includes(kind.value))
+    if (!el.hidden) count++
+  }
+  document.getElementById('total').textContent = count + (count === 1 ? ' app' : ' apps')
+  document.getElementById('empty').hidden = count > 0
+}
+field.addEventListener('input',update)
+kind.addEventListener('change',update)
+document.getElementById('clear').addEventListener('click',() => {
+  field.value = kind.value = ''
+  update()
+  field.focus()
+})
+update()
+</script>
+</html>

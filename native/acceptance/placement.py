@@ -1,4 +1,5 @@
 """Drive the disposable native drag fixture. Videos contain only the local fixture window."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,8 @@ class Page(BaseHTTPRequestHandler):
             values = {key: values[0] for key, values in parse_qs(url.query).items()}
             values["time"] = time.monotonic()
             self.server.readings.setdefault(values["id"], []).append(values)
+            if values["id"] == "4" and hasattr(self.server, "popout_scale"):
+                self.server.popout_scale.write_text(values["zoom"])
             self.send_response(204)
             self.end_headers()
             return
@@ -99,10 +102,10 @@ def check_documents(readings, mode, *, zoom_popout=False):
             ), (mode, service, "draft, scroll or footer changed", row)
 
 
-def run():
+def run(sidebar_only=False):
     OUTPUT.mkdir(exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix="run-", dir=OUTPUT))
-    print("Window recordings", output, flush=True)
+    print("Drop timings" if sidebar_only else "Window recordings", output, flush=True)
     server = FixtureServer(("127.0.0.1", 0), Page)
     server.readings = {}
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -111,10 +114,15 @@ def run():
             with temporary_home(False) as home:
                 store = seed_profile(server.server_port, home)
                 env = dict(os.environ, CFFIXED_USER_HOME=str(home), PLACEMENT_MODE=mode,
-                           PLACEMENT_OUTPUT=str(output))
+                           PLACEMENT_OUTPUT=str(output), PLACEMENT_SIDEBAR_ONLY="1" if sidebar_only else "0")
                 server.readings.clear()
                 executable = APP / "MacOS/Hangar"
                 subprocess.run([executable], env=env, check=True, timeout=140)
+                if sidebar_only:
+                    rows = server.readings["0"]
+                    assert len({r["instance"] for r in rows}) == 1 and all(r["draft"] == "draft-0" for r in rows)
+                    print(mode, "passed drag, cancel, autoscroll, folders and draft retention", flush=True)
+                    continue
                 (output / (mode + "-documents.json")).write_text(json.dumps(server.readings))
                 check_documents(server.readings, mode)
                 saved = json.loads(json.loads(store.read_text())["workspace"])["config"]
@@ -129,4 +137,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sidebar-only", action="store_true", help="Check sidebar drag interactions without recording the window")
+    run(parser.parse_args().sidebar_only)

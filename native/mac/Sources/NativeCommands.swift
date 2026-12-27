@@ -1,36 +1,20 @@
 import AppKit
 import SwiftUI
 
-struct NativeAction: Decodable, Identifiable {
-  static let splitTitle = "Open in Split View…"
-  static let muse = NativeAction(id: "toggle-muse", catalogLabel: "Toggle Muse", defaultChord: "", menu: nil)
-  let id: String
-  private let catalogLabel: String
-  let defaultChord: String
-  let menu: String?
-
-  var label: String { id == "split" ? Self.splitTitle : catalogLabel }
-  private enum CodingKeys: String, CodingKey {
-    case id, defaultChord, menu
-    case catalogLabel = "label"
-  }
-}
 extension Lab {
   func chord(for action: NativeAction) -> String {
     let overrides: [String: String] = profile.preference("keyboard", "bindings", fallback: [:])
     return overrides[action.id]
       ?? (overrides.values.contains(action.defaultChord) ? "" : action.defaultChord)
   }
+  func action(forChord key: String) -> NativeAction? {
+    // Read the overrides once per keypress, including shortcuts sent to a
+    // pop-out. A reassigned key takes precedence over the bundled mapping.
+    let overrides: [String: String] = profile.preference("keyboard", "bindings", fallback: [:])
+    if overrides.values.contains(key) { return commands.first { overrides[$0.id] == key } }
+    return commands.first { $0.defaultChord == key && overrides[$0.id] == nil }
+  }
   func installKeyboard() {
-    struct Schema: Decodable { let actions: [NativeAction] }
-    if let data = try? bundledText("schema", "json").data(using: .utf8),
-      let schema = try? JSONDecoder().decode(Schema.self, from: data)
-    {
-      commands = schema.actions
-      #if NATIVE_RELEASE
-        commands.append(.muse)
-      #endif
-    }
     #if NATIVE_RELEASE
       if keyboardMonitor == nil {
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
@@ -38,19 +22,21 @@ extension Lab {
           guard let self else { return event }
           if let pane = self.sessions.values.first(where: { $0.popout(event.window) != nil }) {
             guard event.window?.attachedSheet == nil, let key = Self.key(event),
-              !pane.connection.passthrough.contains(key),
-              let action = self.commands.first(where: { self.chord(for: $0) == key }),
+              !NativeAction.websiteOwns(key, in: pane.connection.passthrough),
+              let action = self.action(forChord: key),
               self.performPopoutAction(action.id, window: event.window)
             else { return event }
             return nil
           }
           guard event.window?.identifier?.rawValue == "workspace" || event.window?.title == labName,
             event.window?.attachedSheet == nil,
-            self.splitTarget == nil && !self.palette && !self.settingsOpen && !self.chatsOpen && !self.activityOpen,
+            self.splitTarget == nil && self.addConnection == nil && !self.palette && !self.settingsOpen && !self.chatsOpen && !self.activityOpen,
             let key = Self.key(event)
           else { return event }
-          if !self.muse.wantsFocus && self.active?.connection.passthrough.contains(key) == true { return event }
-          if let action = self.commands.first(where: { self.chord(for: $0) == key }) {
+          if !self.muse.wantsFocus, let pane = self.active,
+            NativeAction.websiteOwns(key, in: pane.connection.passthrough)
+          { return event }
+          if let action = self.action(forChord: key) {
             self.performAction(action.id)
             return nil
           }
@@ -138,9 +124,10 @@ extension Lab {
       if performPopoutAction(id, window: NSApp.keyWindow) { return }
     #endif
     switch id {
-    case "settings", "add-connection", "shortcuts":
-      settingsSection =
-        id == "shortcuts" ? "Shortcuts" : id == "add-connection" ? "Connections" : "Appearance"
+    case "add-connection":
+      if addConnection == nil { addConnection = ConnectionRequest() }
+    case "settings", "shortcuts":
+      settingsSection = id == "shortcuts" ? "Shortcuts" : "Appearance"
       settingsOpen = true
     #if NATIVE_RELEASE
       case "toggle-muse": toggleMuse()
@@ -248,6 +235,11 @@ struct WorkspaceMenus: Commands {
     self.lab = lab
     profile = lab.profile
   }
+  private var destinations: [BrowserConnection] {
+    let state = profile.state
+    let lookup = Dictionary(uniqueKeysWithValues: state.connections.map { ($0.id, $0) })
+    return state.rail.flatMap(\.services).compactMap { lookup[$0] }
+  }
   var body: some Commands {
     CommandGroup(replacing: .appSettings) { Button("Settings…") { lab.performAction("settings") } }
     CommandGroup(after: .newItem) {
@@ -274,12 +266,10 @@ struct WorkspaceMenus: Commands {
       #endif
     }
     CommandMenu("Go") {
-      ForEach(profile.state.rail.flatMap(\.services), id: \.self) { id in
-        if let c = profile.state.connections.first(where: { $0.id == id }) {
-          Button(c.name + " · " + c.accountLabel) {
-            lab.showWindow()
-            lab.openService(id)
-          }
+      ForEach(destinations, id: \.id) { c in
+        Button(c.name + " · " + c.accountLabel) {
+          lab.showWindow()
+          lab.openService(c.id)
         }
       }
       Menu("Workspaces") {

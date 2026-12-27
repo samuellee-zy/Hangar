@@ -11,20 +11,6 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate {
   ) { completionHandler(nil) }
 }
 
-struct Credential: Codable {
-  var remoteID: String?
-  var databaseKey: Data?
-  var clientId: String?
-  var clientSecret: String?
-  var refreshToken: String?
-  var expires: Date?
-  var token: String
-  let identity: String
-  let generation: UInt64
-  let provider: String
-  let capabilities: [String]
-}
-
 enum Vault {
   static func query(_ id: String) -> [String: Any] {
     [
@@ -181,12 +167,13 @@ final class ConnectorProbe: ObservableObject {
         : "The provider declined this request."
     }
   }
-  func json(_ request: URLRequest) async throws -> [String: Any] {
+  func json(_ request: URLRequest, renewing: Bool = false) async throws -> [String: Any] {
     let (bytes, response) = try await http.bytes(for: request)
-    if let http = response as? HTTPURLResponse, [401, 403, 429].contains(http.statusCode) {
+    if let http = response as? HTTPURLResponse, http.statusCode == 429 || (!renewing && [401, 403].contains(http.statusCode)) {
       throw ProviderFailure(denied: http.statusCode != 429, rateLimited: http.statusCode == 429)
     }
     guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode)
+      || (renewing && [400, 401, 403].contains(response.statusCode))
     else {
       throw LabError("The provider rejected this request. Check the registration or reconnect.")
     }
@@ -198,6 +185,12 @@ final class ConnectorProbe: ObservableObject {
     try Task.checkCancellation()
     guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw LabError("Unreadable provider response.")
+    }
+    if renewing, let code = json["error"] as? String, RenewalFailure.isRevoked(code) {
+      throw RenewalFailure.revoked
+    }
+    guard (200..<300).contains(response.statusCode) else {
+      throw LabError("The provider could not renew message access. Check your registration or reconnect.")
     }
     if json["ok"] as? Bool == false {
       let code = json["error"] as? String ?? ""
@@ -228,6 +221,11 @@ final class ConnectorProbe: ObservableObject {
       guard slack || c.catalogId == "gmail" else { throw LabError("Choose Gmail or Slack.") }
       let oauth = OAuth()
       oauth.requestWriting = writing
+      let id = self.key(c)
+      let previous = try Vault.get(id)
+      if !slack {
+        oauth.needsConsent = previous?.refreshToken?.isEmpty != false || previous?.clientId != clientId
+      }
       self.login = oauth
       let (code, redirect) = try await oauth.authorize(slack: slack, clientId: clientId)
       var values = [
@@ -250,9 +248,16 @@ final class ConnectorProbe: ObservableObject {
       request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
       let response = try await self.json(request)
       let payload = slack ? response["authed_user"] as? [String: Any] : response
-      guard let token = payload?["access_token"] as? String, !token.isEmpty else {
+      guard let payload, let token = payload["access_token"] as? String, !token.isEmpty,
+        token.utf8.count <= 8192, !slack || (payload["token_type"] as? String ?? "user") == "user" else {
         throw LabError("The provider did not grant read access.")
       }
+      let expiry = Credential.expiration(payload["expires_in"])
+      guard expiry != nil || (slack && payload["expires_in"] == nil && payload["refresh_token"] == nil)
+      else { throw LabError("The provider did not return a valid session lifetime. Reconnect to try again.") }
+      let capabilities = Credential.permissions(for: c.catalogId, scope: payload["scope"] as? String ?? "",
+        writing: writing)
+      guard !capabilities.isEmpty else { throw LabError("The read scope was declined.") }
       let info = try await self.get(
         slack
           ? "https://slack.com/api/auth.test"
@@ -260,16 +265,10 @@ final class ConnectorProbe: ObservableObject {
       guard let label = info[slack ? "user" : "emailAddress"] as? String, !label.isEmpty else {
         throw LabError("The provider did not identify this login.")
       }
-      let scopes = Set(
-        (payload?["scope"] as? String ?? "").components(
-          separatedBy: CharacterSet(charactersIn: " ,")))
-      guard
-        slack
-          ? scopes.contains("im:read")
-          : scopes.contains("https://www.googleapis.com/auth/gmail.readonly")
-      else { throw LabError("The read scope was declined.") }
-      let id = self.key(c)
       let existing = try Vault.get(id)
+      guard existing?.generation == previous?.generation else {
+        throw LabError("Message access changed during sign-in. Choose the connection again.")
+      }
       let remoteID: String
       if slack {
         guard let team = info["team_id"] as? String, let user = info["user_id"] as? String,
@@ -279,23 +278,19 @@ final class ConnectorProbe: ObservableObject {
       } else {
         remoteID = label.lowercased()
       }
-      if let previous = existing?.remoteID, previous != remoteID {
+      if let existing, !existing.matches(provider: c.catalogId, remote: remoteID) {
         throw LabError(
           "This grant belongs to another account. Disconnect the existing message account first.")
       }
-      var capabilities = [slack ? "messaging.list" : "search.query"]
-      if slack {
-        for (scope, capability) in [
-          ("im:history", "messaging.history"), ("mpim:history", "messaging.groupHistory"),
-          ("mpim:read", "messaging.groups"), ("users:read", "contacts.list"),
-          ("search:read", "search.query"), ("im:write", "messaging.open"),
-          ("mpim:write", "messaging.openGroup"), ("chat:write", "messaging.send"),
-        ]
-        where scopes.contains(scope)
-          && (writing || !["im:write", "mpim:write", "chat:write"].contains(scope))
-        {
-          capabilities.append(capability)
-        }
+      if existing?.remoteID == nil {
+        try Task.checkCancellation()
+        guard self.isConfigured(c) else { throw LabError("This connection changed during sign-in.") }
+        let confirm = NSAlert()
+        confirm.messageText = "Use " + label + " for " + c.paneLabel + "?"
+        confirm.informativeText = "This links message access to the selected Hangar profile. Check that the account matches the website you opened."
+        confirm.addButton(withTitle: "Link account")
+        confirm.addButton(withTitle: "Cancel")
+        guard confirm.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
       }
       var fresh = Data(count: 32)
       guard
@@ -304,56 +299,38 @@ final class ConnectorProbe: ObservableObject {
       else { throw LabError("Could not generate a storage key.") }
       let generation = UInt64.random(in: 1...UInt64.max)
       try Task.checkCancellation()
-      guard self.isConfigured(c) else { throw LabError("This connection changed during sign-in.") }
+      guard self.isConfigured(c), try Vault.get(id)?.generation == existing?.generation
+      else { throw LabError("This connection changed during sign-in.") }
+      let refresh = (payload["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        ?? existing?.grant(for: clientId, remote: remoteID)
+      guard (refresh?.utf8.count ?? 0) <= 8192 else { throw LabError("Invalid renewal token.") }
       try Vault.put(
         Credential(
           remoteID: remoteID, databaseKey: existing?.databaseKey ?? fresh,
           clientId: clientId, clientSecret: slack ? nil : secret,
-          refreshToken: slack ? nil : payload?["refresh_token"] as? String
-            ?? (existing?.clientId == clientId ? existing?.refreshToken : nil),
-          expires: (payload?["expires_in"] as? Double).map { Date().addingTimeInterval($0) },
+          refreshToken: refresh,
+          expires: expiry,
           token: token,
           identity: label, generation: generation, provider: c.catalogId,
           capabilities: capabilities), id: id)
       for (service, binding) in self.enabled where binding == id {
         self.unread.removeValue(forKey: service)
       }
+      if refresh == nil && expiry != nil {
+        return "Connected as " + label + ". The provider granted temporary access. Reconnect to enable background access."
+      }
       return "Connected as " + label
     }
   }
 
-  // Refresh before starting a read. Revoking or replacing the grant during
-  // the request must never restore the previous credentials.
+  private let renewals = CredentialRenewals()
   func credential(_ c: BrowserConnection) async throws -> Credential {
     let id = key(c)
-    guard var record = try Vault.get(id), isConfigured(c) else {
-      throw LabError("Connect message access for this account.")
-    }
-    guard c.catalogId == "gmail", let until = record.expires, until.timeIntervalSinceNow < 60 else {
-      return record
-    }
-    guard let client = record.clientId, let refresh = record.refreshToken else {
-      throw LabError("Gmail access expired. Choose Message access and reconnect this account.")
-    }
-    var fields = ["client_id": client, "grant_type": "refresh_token", "refresh_token": refresh]
-    if let secret = record.clientSecret, !secret.isEmpty { fields["client_secret"] = secret }
-    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-    var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!, timeoutInterval: 20)
-    request.httpMethod = "POST"
-    request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    request.httpBody = Data(fields.map { $0.key + "=" + ($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") }.joined(separator: "&").utf8)
-    let response = try await json(request)
-    try Task.checkCancellation()
-    guard isConfigured(c), let current = try Vault.get(id), current.generation == record.generation,
-      let token = response["access_token"] as? String, !token.isEmpty,
-      let seconds = response["expires_in"] as? Double, seconds > 0
-    else { throw LabError("Gmail access changed. Reconnect this account in Message access.") }
-    if current.token != record.token { return current }
-    record.token = token
-    record.expires = Date().addingTimeInterval(seconds)
-    record.refreshToken = response["refresh_token"] as? String ?? refresh
-    try Vault.put(record, id: id)
-    return record
+    return try await renewals.current(id: id, provider: c.catalogId, load: {
+      guard self.isConfigured(c) else { return nil }
+      return try Vault.get(id)
+    }, save: { try Vault.put($0, id: id) },
+      send: { try await self.json($0, renewing: true) })
   }
 
   private func read(_ c: BrowserConnection) async throws -> (String, [String]) {
@@ -467,6 +444,8 @@ struct ConnectorView: View {
   @ViewState private var clientId = ""
   @ViewState private var secret = ""
   @ViewState private var identity = ""
+  private var registration: String { clientId.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var canConnect: Bool { !registration.isEmpty && !probe.working }
   var body: some View {
     VStack(alignment: .leading) {
       HStack {
@@ -478,6 +457,8 @@ struct ConnectorView: View {
         if connection.catalogId == "whatsapp" {
           WhatsAppPairing(probe: probe, connection: connection)
         } else {
+          Text("Message access is optional. You can sign in to the website without setting this up.")
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
           Text(identity.isEmpty ? "Message access is disconnected." : "Last authorized as " + identity)
             .font(.callout.weight(.medium)).textSelection(.enabled)
           if connection.catalogId == "gmail" {
@@ -488,18 +469,18 @@ struct ConnectorView: View {
           TextField("OAuth client ID", text: $clientId)
           if connection.catalogId == "gmail" { SecureField("Desktop client secret", text: $secret) }
           Button(identity.isEmpty ? "Connect in system browser" : "Reconnect in system browser") {
-            probe.connect(connection, clientId: clientId, secret: secret)
-          }.disabled(clientId.isEmpty || probe.working)
+            probe.connect(connection, clientId: registration, secret: secret.trimmingCharacters(in: .whitespacesAndNewlines))
+          }.disabled(!canConnect)
           if connection.catalogId == "slack" {
             Button("Grant conversation creation and sending…") {
-              probe.connect(connection, clientId: clientId, secret: secret, writing: true)
+              probe.connect(connection, clientId: registration, secret: "", writing: true)
             }
-            .disabled(clientId.isEmpty || probe.working)
+            .disabled(!canConnect)
           }
-          Button("Verify read access") { probe.verify(connection) }.disabled(probe.working)
+          Button("Verify read access") { probe.verify(connection) }.disabled(probe.working || identity.isEmpty)
           if connection.catalogId == "gmail" {
             Button("Enable sleeping mail notifications") { probe.enableNotifications(connection) }
-              .disabled(probe.working)
+              .disabled(probe.working || identity.isEmpty)
           }
         }
         if !probe.status.isEmpty { Text(probe.status).textSelection(.enabled) }

@@ -78,7 +78,9 @@ pub(crate) fn resolve(c: &Value, link: &str, now: i64, tomorrow: i64) -> Result<
             });
             if let Some(s) = matches.next() {
                 if matches.any(|other| other["id"] != s["id"]) {
-                    return Err(invalid("Multiple connections match. Use the connection ID."));
+                    return Err(invalid(
+                        "Multiple connections match. Use the connection ID.",
+                    ));
                 }
                 return Ok(field(s, "id")?.into());
             }
@@ -94,9 +96,19 @@ pub(crate) fn resolve(c: &Value, link: &str, now: i64, tomorrow: i64) -> Result<
         }),
         "workspace" => {
             let spaces = array(c, "workspaces")?;
-            if !spaces.iter().any(|s| s["id"] == target) && spaces.iter().filter(|s| {
-                s["name"].as_str().is_some_and(|v| v.to_lowercase() == target.to_lowercase())
-            }).count() > 1 { return Err(invalid("Multiple workspaces match. Use the workspace ID.")); }
+            if !spaces.iter().any(|s| s["id"] == target)
+                && spaces
+                    .iter()
+                    .filter(|s| {
+                        s["name"]
+                            .as_str()
+                            .is_some_and(|v| v.to_lowercase() == target.to_lowercase())
+                    })
+                    .count()
+                    > 1
+            {
+                return Err(invalid("Multiple workspaces match. Use the workspace ID."));
+            }
             let ws = spaces
                 .iter()
                 .find(|s| s["id"] == target)

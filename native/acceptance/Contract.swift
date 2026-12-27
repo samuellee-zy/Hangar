@@ -32,6 +32,10 @@ struct Failure: Error {
   }
   static func main() throws {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.count == 2, args[0] == "profiles" {
+      try checkAccountPairs(String(contentsOfFile: args[1], encoding: .utf8))
+      return
+    }
     if args.count == 3, ["resize", "sidebar"].contains(args[0]), let pid = Int32(args[1]),
       let app = NSRunningApplication(processIdentifier: pid)
     {
@@ -55,9 +59,12 @@ struct Failure: Error {
       }
       if args[0] == "sidebar" {
         func find(_ parent: AXUIElement, _ depth: Int) -> AXUIElement? {
-          guard depth < 12 else { return nil }
+          guard depth < 20 else { return nil }
           var id: CFTypeRef?
           var children: CFTypeRef?
+          var role: CFTypeRef?
+          AXUIElementCopyAttributeValue(parent, kAXRoleAttribute as CFString, &role)
+          if role as? String == "AXWebArea" { return nil }
           AXUIElementCopyAttributeValue(parent, kAXIdentifierAttribute as CFString, &id)
           if id as? String == "toggle-sidebar" { return parent }
           AXUIElementCopyAttributeValue(parent, kAXChildrenAttribute as CFString, &children)
@@ -66,7 +73,17 @@ struct Failure: Error {
           }
           return nil
         }
-        guard let button = find(first, 0),
+        // Chromium can create another window before the SwiftUI toolbar
+        // appears in the app's accessibility tree. Inspect only this fixture.
+        var button: AXUIElement?
+        for _ in 0..<20 {
+          let candidates = windows as? [AXUIElement] ?? []
+          button = candidates.lazy.compactMap { find($0, 0) }.first
+          if button != nil { break }
+          Thread.sleep(forTimeInterval: 0.1)
+          AXUIElementCopyAttributeValue(target, kAXWindowsAttribute as CFString, &windows)
+        }
+        guard let button,
           AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
         else { throw Failure("Sidebar button was unavailable") }
         print("pressed")
@@ -93,11 +110,23 @@ struct Failure: Error {
       return
     }
     guard args.count == 3 else {
-      throw Failure("Expected catalog, Electron fixture and native output paths")
+      throw Failure("Expected catalog, workspace fixture and native output paths")
     }
+    let actions = NativeAction.defaults
+    let keys = actions.map(\.defaultChord).filter { !$0.isEmpty }
+    try require(actions.count == 31 && Set(actions.map(\.id)).count == actions.count, "Missing or duplicate Mac actions")
+    try require(Set(keys).count == keys.count, "Conflicting shortcut defaults")
+    try require(NativeAction.websiteOwns("meta+k", in: ["mod+k"])
+      && NativeAction.websiteOwns("meta+f", in: ["meta+f"])
+      && !NativeAction.websiteOwns("ctrl+k", in: ["mod+k"])
+      && !NativeAction.websiteOwns("meta+k", in: []), "Site-owned shortcut routing")
+    try require(actions.first { $0.id == "add-connection" }?.defaultChord == "meta+n"
+      && actions.first { $0.id == "split" }?.label == NativeAction.splitTitle,
+      "Mac menu or shortcut drift")
     try checkCalendarReminders()
     let catalog = try String(contentsOfFile: args[0], encoding: .utf8)
     let input = try String(contentsOfFile: args[1], encoding: .utf8)
+    try checkConnections(catalog)
     let core = try Workspace.dailyServices(catalogJson: catalog)
     let services = try core.snapshot().connections
     guard let calendar = services.first(where: { $0.catalogId == "gcal" }),
@@ -131,7 +160,7 @@ struct Failure: Error {
       routeNavigation(connection: calendar, destination: "https://workspace.google.com.example.test/", subframe: false, userLink: false) == .refuse &&
       routeNavigation(connection: mail, destination: landing, subframe: false, userLink: false) == .refuse,
       "Calendar redirect policy")
-    let first = try core.importConfig(configJson: input)
+    let first = try Workspace.emptyWorkspace(catalogJson: catalog).importConfig(configJson: input)
     let second = try first.importConfig(configJson: input)
     let before = try first.snapshot()
     let after = try second.snapshot()

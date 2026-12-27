@@ -1,4 +1,7 @@
 import AppKit
+#if HANGAR_FIXTURE
+  import Security
+#endif
 import SwiftUI
 import UserNotifications
 
@@ -32,6 +35,13 @@ extension Lab {
 private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     UNUserNotificationCenter.current().delegate = self
+    #if HANGAR_FIXTURE
+      if ProcessInfo.processInfo.environment["HANGAR_BACKGROUND_FIXTURE"] == "1" {
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.hide(nil)
+        return
+      }
+    #endif
     NSApp.activate(ignoringOtherApps: true)
   }
   func userNotificationCenter(
@@ -84,6 +94,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
 @main
 struct HangarEntry {
   @MainActor static func main() {
+    #if HANGAR_FIXTURE
+      // An ad hoc binary has a new signature after every edit. Never let its
+      // synthetic Chromium stores prompt for access to the user's Keychain.
+      guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
+        home.hasPrefix("/private/tmp/hg-"),
+        URL(fileURLWithPath: home).deletingLastPathComponent().path == "/private/tmp",
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+        let directory = realpath(support.path, nil)
+      else { exit(2) }
+      let temporary = String(cString: directory) == home + "/Library/Application Support"
+      free(directory)
+      guard temporary, SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { exit(2) }
+    #endif
     #if NATIVE_RELEASE
       let urls = linksFromArguments(arguments: Array(CommandLine.arguments.dropFirst())).compactMap(
         URL.init(string:))
@@ -137,10 +160,10 @@ struct HangarApp: App {
     }.defaultSize(width: 1100, height: 760)
       .windowToolbarStyle(.unifiedCompact(showsTitle: false))
       .windowToolbarLabelStyle(fixed: .iconOnly)
-      .commands {
-        #if NATIVE_RELEASE
+      #if NATIVE_RELEASE
+        .commands {
           if case .success(let lab) = startup { WorkspaceMenus(lab: lab) }
-        #endif
-      }
+        }
+      #endif
   }
 }

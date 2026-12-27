@@ -1,6 +1,19 @@
 import SwiftUI
 import UserNotifications
 
+#if CEF_COMPARISON
+  private struct WebsiteStatus: View {
+    @ObservedObject var pane: BrowserPane
+
+    var body: some View {
+      let status = pane.pageStatus
+      Text(status.summary)
+        .help(status.message ?? "Website state only. Open the website to verify the signed-in account.")
+        .accessibilityIdentifier("settings-website-" + pane.connection.id)
+    }
+  }
+#endif
+
 struct WorkspaceSettings: View {
   @ObservedObject var lab: Lab
   @ObservedObject var profile: Profile
@@ -11,6 +24,8 @@ struct WorkspaceSettings: View {
   @ViewState private var proxyMode = "system"
   @ViewState private var proxyHost = ""
   @ViewState private var proxyPort = 8080
+  @ViewState private var add: ConnectionRequest?
+  @ViewState private var added = false
   @ViewState private var accountSheet: BrowserConnection?
   @ViewState private var serviceSheet: BrowserConnection?
   @ViewState private var reset = false
@@ -23,6 +38,22 @@ struct WorkspaceSettings: View {
       : search.split(whereSeparator: \.isWhitespace).allSatisfy {
         (section + " " + words).localizedStandardContains(String($0))
       }
+  }
+  private var connectionResults: (connections: [BrowserConnection], logins: [SavedLoginOption])? {
+    let all = matches("Connections",
+      "service account login saved profiles recover previous forget website status sign-in message access add icon rename blocking playback keep running sleep microphone camera permissions")
+    if all { return (profile.state.connections, profile.savedLoginOptions) }
+    let words = search.split(whereSeparator: \.isWhitespace)
+    guard !words.isEmpty else { return nil }
+    func matchesName(_ values: [String]) -> Bool {
+      words.allSatisfy { word in values.contains { $0.localizedStandardContains(String(word)) } }
+    }
+    let connections = profile.state.connections.filter { c in
+      let terms = profile.connectionCatalog?.terms(for: c) ?? [c.catalogId]
+      return matchesName([c.name, c.accountLabel] + terms)
+    }
+    let logins = profile.savedLoginOptions.filter { matchesName([$0.title, $0.login.provider]) }
+    return connections.isEmpty && logins.isEmpty ? nil : (connections, logins)
   }
   private func pref<T: Codable>(_ section: String, _ key: String, _ fallback: T) -> Binding<T> {
     Binding(
@@ -140,84 +171,126 @@ struct WorkspaceSettings: View {
               }
             }
           }
-          if matches(
-            "Connections",
-            "service account login website message access add icon rename blocking playback keep running sleep microphone camera permissions"
-          ) {
-            Section("Add connection") {
-              AddConnectionForm(lab: lab, profile: profile)
+          if let results = connectionResults {
+            Section("Connections") {
+              Button("Add connection…", systemImage: "plus") { add = ConnectionRequest() }
+                .accessibilityIdentifier("settings-add-connection")
             }
-            ForEach(profile.state.connections, id: \.id) { c in
-              Section(c.name + " · " + c.accountLabel) {
-                Button("Edit connection settings…") { serviceSheet = c }
-                  .accessibilityIdentifier("edit-connection-" + c.id)
-                Button("Open website") {
-                  dismiss()
-                  lab.openService(c.id)
+            if !results.logins.isEmpty {
+              Section("Saved logins on this Mac") {
+                ForEach(results.logins) { option in
+                  let login = option.login
+                  HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                      Text(option.title).font(.body.weight(.medium))
+                      Text(login.provider.capitalized + (login.recovery ? " · Previous profile" : " · Saved"))
+                        .font(.caption).foregroundStyle(WorkspaceStyle.detail)
+                    }
+                    Spacer()
+                    Button("Use…") { add = ConnectionRequest(login: login) }
+                      .accessibilityLabel("Use " + option.title + ", " + login.provider.capitalized)
+                    Button("Forget…") {
+                      if confirm("Forget " + option.title + "?",
+                        "Its local website data will be removed when Hangar restarts. Message access is separate.") {
+                        do { try profile.forgetLogin(login) } catch { lab.problem = error.localizedDescription }
+                      }
+                    }.accessibilityLabel("Forget " + option.title + ", " + login.provider.capitalized)
+                  }
                 }
-                if ["slack", "gmail", "whatsapp"].contains(c.catalogId) {
-                  Button("Message access…") { accountSheet = c }
-                  Button("Disconnect message access and erase local messages…") {
-                    let alert = NSAlert()
-                    alert.messageText = "Disconnect " + c.paneLabel + "?"
-                    alert.informativeText =
-                      "Hangar will erase connector credentials, cached messages, pending sends and drafts for this account."
-                    alert.addButton(withTitle: "Cancel")
-                    alert.addButton(withTitle: "Disconnect")
-                    if alert.runModal() == .alertSecondButtonReturn {
-                      do { try lab.connector.disconnect(c, root: profile.directory) } catch {
-                        lab.problem = error.localizedDescription
+              }
+            }
+            ForEach(results.connections, id: \.id) { c in
+              Section {
+                HStack(spacing: 10) {
+                  ServiceIcon(slug: c.icon, size: 24)
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(c.paneLabel).font(.body.weight(.medium)).accessibilityAddTraits(.isHeader)
+                    #if CEF_COMPARISON
+                      Group {
+                        if let pane = lab.sessions[c.id] {
+                          WebsiteStatus(pane: pane)
+                        } else {
+                          Text(ConnectionHealth.sleeping.summary)
+                            .accessibilityIdentifier("settings-website-" + c.id)
+                        }
+                      }.font(.callout).foregroundStyle(WorkspaceStyle.detail)
+                    #endif
+                  }
+                  Spacer(minLength: 4)
+                  Button("Open website") { dismiss(); lab.openService(c.id) }
+                    .accessibilityLabel("Open website for " + c.paneLabel)
+                    .accessibilityIdentifier("settings-open-" + c.id)
+                }
+                HStack {
+                  Button("Edit…") { serviceSheet = c }
+                    .accessibilityLabel("Edit " + c.paneLabel)
+                    .accessibilityIdentifier("edit-connection-" + c.id)
+                  if ["slack", "gmail", "whatsapp"].contains(c.catalogId) {
+                    Button("Message access…") { accountSheet = c }
+                      .accessibilityLabel("Message access for " + c.paneLabel)
+                      .help("Optional access to messages. Website sign-in is separate.")
+                  }
+                }
+                DisclosureGroup("Options") {
+                  if ["slack", "gmail", "whatsapp"].contains(c.catalogId) {
+                    Button("Disconnect message access and erase local messages…") {
+                      let alert = NSAlert()
+                      alert.messageText = "Disconnect " + c.paneLabel + "?"
+                      alert.informativeText =
+                        "Hangar will erase connector credentials, cached messages, pending sends and drafts for this account."
+                      alert.addButton(withTitle: "Cancel")
+                      alert.addButton(withTitle: "Disconnect")
+                      if alert.runModal() == .alertSecondButtonReturn {
+                        do { try lab.connector.disconnect(c, root: profile.directory) } catch {
+                          lab.problem = error.localizedDescription
+                        }
                       }
                     }
                   }
-                }
-                Toggle(
-                  "Keep running",
-                  isOn: Binding(
-                    get: { c.keepRunning },
-                    set: { lab.edit(.keepRunning(service: c.id, enabled: $0)) }))
-                Toggle(
-                  "Block ads for this account",
-                  isOn: Binding(
-                    get: { c.blockAds },
-                    set: { lab.command(.setBlocking(account: c.accountId, enabled: $0)) }))
-                Toggle(
-                  "Mute playback",
-                  isOn: Binding(
-                    get: { c.muted }, set: { lab.command(.setMute(service: c.id, muted: $0)) }))
-                Button("Choose icon…") {
-                  do { try profile.chooseIcon(c.id) } catch {
-                    lab.problem = error.localizedDescription
-                  }
-                }
-                Button("Reset chosen icon") {
-                  do { try profile.resetIcon(c.id) } catch {
-                    lab.problem = error.localizedDescription
-                  }
-                }
-                #if CEF_COMPARISON
-                  Button("Clear this account’s web cache") { HGClearAccountCache(c.storeId) }
-                  Button("Sign out websites on next restart…") {
-                    if let id = UUID(uuidString: c.storeId),
-                      confirm(
-                        "Sign out " + c.paneLabel + " on restart?",
-                        "All websites sharing this account will lose their locally stored website data."
-                      )
-                    {
-                      do { try profile.scheduleStoreReset([id]) } catch {
-                        lab.problem = error.localizedDescription
-                      }
+                  Toggle(
+                    "Keep running",
+                    isOn: Binding(
+                      get: { c.keepRunning },
+                      set: { lab.edit(.keepRunning(service: c.id, enabled: $0)) }))
+                  Toggle(
+                    "Block ads for this account",
+                    isOn: Binding(
+                      get: { c.blockAds },
+                      set: { lab.command(.setBlocking(account: c.accountId, enabled: $0)) }))
+                  Toggle(
+                    "Mute playback",
+                    isOn: Binding(
+                      get: { c.muted }, set: { lab.command(.setMute(service: c.id, muted: $0)) }))
+                  Button("Choose icon…") {
+                    do { try profile.chooseIcon(c.id) } catch {
+                      lab.problem = error.localizedDescription
                     }
                   }
-                #endif
-                Button("Remove connection…") {
-                  if confirm(
-                    "Remove " + c.paneLabel + "?",
-                    "Save drafts and close active calls, downloads and child windows first."
-                  ) {
-                    lab.edit(.removeService(service: c.id))
+                  Button("Reset chosen icon") {
+                    do { try profile.resetIcon(c.id) } catch {
+                      lab.problem = error.localizedDescription
+                    }
                   }
+                  #if CEF_COMPARISON
+                    Button("Clear this account’s web cache") { HGClearAccountCache(c.storeId) }
+                    Button("Sign out websites on next restart…") {
+                      if let id = UUID(uuidString: c.storeId),
+                        confirm(
+                          "Sign out " + c.paneLabel + " on restart?",
+                          "All websites sharing this account will lose their locally stored website data."
+                        )
+                      {
+                        do { try profile.scheduleStoreReset([id]) } catch {
+                          lab.problem = error.localizedDescription
+                        }
+                      }
+                    }
+                  #endif
+                  Button("Remove connection…") { remove(c) }
+                    .accessibilityIdentifier("remove-connection-" + c.id)
                 }
+              } header: {
+                if c.id == results.connections.first?.id && !results.logins.isEmpty { Text("Websites") }
               }
             }
           }
@@ -309,12 +382,14 @@ struct WorkspaceSettings: View {
             Section("Advanced") {
               Stepper(
                 "Background cache limit · "
-                  + String(profile.preference("behaviour", "maxCachedServices", fallback: 0)),
-                value: pref("behaviour", "maxCachedServices", 0), in: 0...100)
+                  + String(profile.preference("behaviour", "maxCachedServices", fallback: WorkspaceLifecycle.defaultLimit)),
+                value: pref("behaviour", "maxCachedServices", WorkspaceLifecycle.defaultLimit), in: 0...100)
               Stepper(
                 "Sleep after minutes · "
-                  + String(profile.preference("behaviour", "hibernateAfterMinutes", fallback: 0)),
-                value: pref("behaviour", "hibernateAfterMinutes", 0), in: 0...1440)
+                  + String(profile.preference("behaviour", "hibernateAfterMinutes", fallback: WorkspaceLifecycle.defaultMinutes)),
+                value: pref("behaviour", "hibernateAfterMinutes", WorkspaceLifecycle.defaultMinutes), in: 0...1440)
+              Text("0 turns off a limit. Active panes, calls, playback, downloads and unsaved work stay awake.")
+                .font(.caption).foregroundStyle(WorkspaceStyle.detail)
               Toggle(
                 "Keep all connections running", isOn: pref("behaviour", "keepAllRunning", false))
               Toggle("Confirm before quitting", isOn: pref("behaviour", "confirmQuit", false))
@@ -374,7 +449,7 @@ struct WorkspaceSettings: View {
                       lab.problem = "There are no unused website stores."
                     } else if confirm(
                       "Remove " + String(ids.count) + " unused website stores on restart?",
-                      "This erases website data for accounts with no remaining connections.")
+                      "This removes unused website data. Active connections and saved logins stay on this Mac.")
                     {
                       try profile.scheduleStoreReset(ids, onlyIfUnused: true)
                     }
@@ -404,6 +479,11 @@ struct WorkspaceSettings: View {
       ) {
         if let c = serviceSheet { ServiceSettings(lab: lab, c: c) }
       }
+      .sheet(item: $add, onDismiss: {
+        if added { dismiss() }
+      }) { request in
+        AddConnectionForm(lab: lab, profile: profile, request: request) { added = true }
+      }
       .onAppear {
         shortcut = profile.preference("behaviour", "globalShortcut", fallback: "")
         if let proxy = try? JSONSerialization.jsonObject(
@@ -417,6 +497,24 @@ struct WorkspaceSettings: View {
 
       }
   }
+  private func remove(_ c: BrowserConnection) {
+    let last = !profile.state.connections.contains { $0.id != c.id && $0.storeId == c.storeId }
+    let canKeep = profile.state.accounts.contains { $0.id == c.accountId && $0.canReuse }
+    let alert = NSAlert()
+    alert.messageText = "Remove " + c.paneLabel + "?"
+    alert.informativeText = last
+      ? (canKeep
+         ? "Keep the login to use it with compatible apps later. Forgetting removes website data on restart. Disconnect message access separately before removing this connection."
+         : "This website cannot share a login. Remove only leaves its data on this Mac. Forgetting deletes its website data on restart.")
+      : "Other connections still use this login. Their website data will stay on this Mac."
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: last ? (canKeep ? "Remove and keep login" : "Remove only") : "Remove")
+    if last { alert.addButton(withTitle: "Remove and forget website data") }
+    let answer = alert.runModal()
+    guard answer == .alertSecondButtonReturn || answer == .alertThirdButtonReturn else { return }
+    lab.command(.edit(change: .removeService(service: c.id)), forgetWebsite: answer == .alertThirdButtonReturn)
+  }
+
   private func confirm(_ title: String, _ detail: String) -> Bool {
     let alert = NSAlert()
     alert.messageText = title
@@ -456,7 +554,7 @@ private struct ShortcutField: View {
           lab.edit(
             .rebind(
               action: action.id, chord: key,
-              previous: lab.commands.first(where: { lab.chord(for: $0) == key })?.id))
+              previous: lab.action(forChord: key)?.id))
           stop()
           return nil
         }

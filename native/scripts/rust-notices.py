@@ -27,6 +27,8 @@ for pkg in metadata["packages"]:
     # SQLCipher and OpenSSL ship through separate source subdirectories inside their Rust crates.
     if pkg["name"] in ("libsqlite3-sys","openssl-src"):
         files.extend(p for p in directory.rglob("*") if p.is_file() and p.name in ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING"))
+    if pkg["name"] == "sqlcipher-src":
+        files.extend((directory / "sqlcipher").glob("LICENSE-*"))
     for path in files:
         target = destination / name / path.relative_to(directory)
         target.parent.mkdir(parents=True, exist_ok=True)

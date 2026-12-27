@@ -1,82 +1,36 @@
 {
   "name": "hangar",
-  "productName": "Hangar",
-  "version": "0.1.0",
-  "description": "A unified workspace for web apps — one window, isolated sessions, no subscription.",
-  "main": "out/main/index.js",
   "private": true,
+  "version": "0.2.5",
+  "description": "Native macOS workspace for web accounts",
+  "license": "MIT",
+  "type": "module",
   "engines": {
-    "node": ">=22.22.2"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
-    "dev": "node scripts/run-electron.mjs electron-vite dev",
-    "dev:isolated": "node scripts/run-electron.mjs --profile \"Hangar (dev)\" electron-vite dev",
-    "build": "electron-vite build",
-    "start": "node scripts/run-electron.mjs electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
-    "lint": "eslint .",
-    "check": "npm run typecheck && npm run typecheck:portable && npm run lint && npm run check:boundaries",
-    "typecheck:portable": "tsc --noEmit -p tsconfig.portable.json",
-    "check:boundaries": "depcruise src --config .dependency-cruiser.cjs",
-    "test": "vitest",
-    "test:coverage": "vitest run --coverage",
-    "graph": "depcruise src --config .dependency-cruiser.cjs --output-type dot | dot -T svg > dependency-graph.svg",
-    "icons": "node scripts/fetch-icons.mjs",
-    "icon": "node scripts/run-electron.mjs electron scripts/make-icon.mjs",
-    "dist": "npm run build && npm run icon && electron-builder --mac -c.mac.identity=null",
-    "dist:signed": "npm run build && npm run icon && electron-builder --mac",
-    "install:local": "node scripts/install-local.mjs",
+    "bootstrap": "native/bootstrap.sh",
+    "build": "native/build.sh --candidate",
+    "build:release": "native/build.sh --release",
+    "check": "tsc --noEmit && npm test",
+    "test": "vitest run",
+    "test:native": "native/check.sh",
     "cert:local": "node scripts/make-signing-cert.mjs",
-    "test:e2e": "npm run build && playwright test",
-    "shots": "npm run build && playwright test -c playwright.shots.config.ts",
-    "postinstall": "install-electron"
-  },
-  "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/modifiers": "^9.0.0",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
-    "@electron/asar": "^4.3.1",
-    "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.65.0",
-    "@testing-library/jest-dom": "^7.0.1",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.9",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^5.2.0",
-    "@vitest/coverage-v8": "^5.1.0",
-    "dependency-cruiser": "^18.7.2",
-    "electron": "^43.8.8",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^5.0.0",
-    "eslint": "^10.14.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "jsdom": "^30.1.2",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "rolldown": "1.2.19",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.2",
-    "vite": "^7.3.8",
-    "vitest": "^5.0.2"
+    "icon": "scripts/make-icon.sh",
+    "icons": "node scripts/fetch-icons.mjs",
+    "probe:ios": "node scripts/probe-portable-ios.mjs"
   },
   "dependencies": {
-    "@eneris/push-receiver": "^4.4.0",
-    "@ghostery/adblocker-electron": "^2.20.3"
+    "@eneris/push-receiver": "4.4.0",
+    "@exodus/bytes": "1.16.0",
+    "@ghostery/adblocker": "2.20.3",
+    "tldts-experimental": "7.4.19"
   },
-  "author": {
-    "name": "Samuel Lee"
-  },
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/samuellee-zy/Hangar.git"
-  },
-  "bugs": {
-    "url": "https://github.com/samuellee-zy/Hangar/issues"
-  },
-  "homepage": "https://github.com/samuellee-zy/Hangar#readme"
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "jsdom": "31.0.1",
+    "rolldown": "1.2.19",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
 }

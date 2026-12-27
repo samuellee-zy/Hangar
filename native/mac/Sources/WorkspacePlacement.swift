@@ -360,16 +360,14 @@ struct RailPlacement: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    let state = lab.profile.state
-    let visible = state.rail.flatMap { g in
-      g.name == nil ? g.services : [g.id] + (g.collapsed ? [] : g.services)
-    }
     let after: Bool = {
       switch placement.slot {
       case .after(let anchor):
-        let group = state.rail.first { $0.name != nil && $0.id == anchor && !$0.collapsed }
+        let group = lab.profile.state.rail.first { $0.name != nil && $0.id == anchor && !$0.collapsed }
         return id == (group?.services.last ?? anchor)
-      case .end: return visible.last == id
+      case .end:
+        guard let last = lab.profile.state.rail.last else { return false }
+        return id == (last.collapsed ? last.id : last.services.last ?? last.id)
       default: return false
       }
     }()

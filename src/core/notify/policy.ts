@@ -21,18 +21,9 @@ export interface NotifyContext {
   dnd: boolean;
   /** Per-service. */
   level: NotificationLevel;
-  /**
-   * True when the service occupies a pane. NOT sufficient on its own — see `windowVisible`.
-   */
+  /** Whether the service occupies a pane in the current layout. */
   inVisiblePane: boolean;
-  /**
-   * Whether the window is actually on screen.
-   *
-   * Pane occupancy was previously the whole test, with no check of `win.isVisible()`. So with
-   * `closeToTray` on, closing the window while Slack held the focused pane discarded **every**
-   * Slack message — no banner, no unread, no tray count — because the app believed you were
-   * looking at a pane inside a hidden window. Two features silently cancelling each other out.
-   */
+  /** A pane in a hidden window should still receive notifications. */
   windowVisible: boolean;
   /** Per-service notification toggle. Off means neither banner nor count. */
   serviceEnabled: boolean;
@@ -88,12 +79,7 @@ export interface NotificationContent {
 }
 
 /**
- * Coerces whatever arrived over IPC into something safe to read.
- *
- * The payload is typed as an object at the call site and is not one in practice: it comes from a
- * *page*, through a bridge the preload exposes to the main world, so `__hangar.notify(null)` from
- * any loaded service reaches the main process verbatim. Reading `.title` off that threw a
- * `TypeError` inside an `ipcMain.on` handler, where nothing catches it.
+ * A page can supply arbitrary values, including null. Validate them before reading fields.
  *
  * Title and body are stringified rather than rejected: a site passing a number is doing something
  * ordinary, and dropping the notification would be a worse answer than showing "3".

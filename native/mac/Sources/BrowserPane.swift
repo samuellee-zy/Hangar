@@ -202,7 +202,7 @@
           !Array.from(document.querySelectorAll('textarea,input,[contenteditable]')).some(el =>
             el.isContentEditable ? !!el.textContent.trim() : el.type !== 'hidden' &&
               (el.value !== el.defaultValue || el.checked !== el.defaultChecked))
-        """, in: nil, in: playbackWorld) as? Bool == true, page === view, !view.isLoading
+        """, in: nil, contentWorld: playbackWorld) as? Bool == true, page === view, !view.isLoading
       else { throw LabError("A draft or an incomplete inspection requires this page to stay awake.") }
       let capture = allPages.contains {
         $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none

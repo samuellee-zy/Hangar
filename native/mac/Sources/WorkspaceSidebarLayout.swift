@@ -30,19 +30,27 @@ struct WorkspaceRailItems<Items: View>: View {
   let horizontal: Bool
   let edge: Edge
   let selected: String?
+  let compact: Bool
   let caption: String?
   let color: Color
   @ViewBuilder let items: () -> Items
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(horizontal: Bool, edge: Edge = .leading, selected: String? = nil, caption: String? = nil,
+  init(horizontal: Bool, edge: Edge = .leading, selected: String? = nil, compact: Bool = false, caption: String? = nil,
        color: Color = .accentColor, @ViewBuilder items: @escaping () -> Items) {
     self.horizontal = horizontal
     self.edge = edge
     self.selected = selected
+    self.compact = compact
     self.caption = caption
     self.color = color
     self.items = items
+  }
+
+  private struct ScrollTarget: Equatable {
+    let id: String?
+    let edge: Edge
+    let compact: Bool
   }
 
   private func mark(_ anchors: RailSelection.Anchors) -> some View {
@@ -103,7 +111,11 @@ struct WorkspaceRailItems<Items: View>: View {
           }
         }
       }
-      .onChange(of: selected, initial: true) { if let selected { proxy.scrollTo(selected) } }
+      // Changing the axis creates a new scroll view. Compact mode can alter
+      // the distance to a row even if the selected connection is unchanged.
+      .onChange(of: ScrollTarget(id: selected, edge: edge, compact: compact), initial: true) {
+        if let selected { proxy.scrollTo(selected) }
+      }
     }
   }
 }

@@ -12,6 +12,7 @@ BOOL HGStartChromium(NSString *profileRoot);
 void HGPollEndpoint(NSString *storeID, NSString *url, void (^reply)(int,NSData *));
 void HGConfigureSpelling(NSArray<NSString *> *languages);
 void HGConfigureProxy(NSString *mode, NSString *host, NSInteger port);
+BOOL HGUsesSystemProxy(void);
 NSString * _Nullable HGCaptureSite(NSString *url);
 void HGResetCapturePermissions(NSString *storeID, NSString *site, void (^reply)(BOOL));
 void HGClearAccountCache(NSString *storeID);
@@ -35,6 +36,10 @@ void HGStopChromium(void (^finished)(void));
 @property(nonatomic, copy, nullable) void (^openWebLink)(NSString *url);
 @property(nonatomic, copy, nullable) void (^addressChanged)(NSString *url);
 @property(nonatomic, copy, nullable) void (^loadingChanged)(BOOL loading, BOOL canGoBack);
+@property(nonatomic, copy, nullable) void (^documentStarted)(void);
+// HTTP status (>0) or Chromium network error (<0), main document only.
+@property(nonatomic, copy, nullable) void (^documentResult)(NSInteger code, NSString *url);
+@property(nonatomic, copy, nullable) void (^rendererStopped)(void);
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL mainBrowserReady;
 @property(nonatomic, copy, nullable) void (^loadFailed)(NSString *explanation);
@@ -53,6 +58,16 @@ void HGStopChromium(void (^finished)(void));
 - (void)showDeveloperTools;
 - (void)stopFinding;
 @property(nonatomic, copy, nullable) BOOL (^trustedOrigin)(NSString *url);
+@property(nonatomic, copy, nullable) BOOL (^workspaceSignIn)(NSString *source, NSString *destination, NSString *method);
+@property(nonatomic, copy, nullable) BOOL (^oktaOrigin)(NSString *site);
+// Nil link is the browser's separate loopback permission prompt.
+@property(nonatomic, copy, nullable) void (^verifyRequest)
+    (NSString *site, NSString * _Nullable link, int browser, NSWindow * _Nullable window,
+     BOOL (^current)(void), void (^reply)(BOOL));
+@property(nonatomic, copy, nullable) void (^dismissVerification)(int browser);
+@property(nonatomic, readonly, nullable) NSString *oktaSite;
+@property(nonatomic, readonly) BOOL fastPassBlocked;
+- (BOOL)resetFastPass;
 @property(nonatomic, copy, nullable) BOOL (^serviceOrigin)(NSString *url);
 @property(nonatomic, copy, nullable) NSString *pushScript;
 @property(nonatomic) BOOL enablesPush;
@@ -61,11 +76,13 @@ void HGStopChromium(void (^finished)(void));
 @property(nonatomic, copy, nullable) NSString *customJS;
 @property(nonatomic, copy, nullable) NSString *inspectionLibrary;
 @property(nonatomic, copy, nullable) NSString *inspectionScript;
+@property(nonatomic, copy, nullable) void (^xVideoResponse)(NSData *data);
+@property(nonatomic, copy, nullable) void (^playXVideo)(NSDictionary<NSString *, NSString *> *request);
 - (void)pollDocuments;
 // An unload ticket is valid for one main document only. Zero means unavailable.
 - (NSUInteger)beginUnloadInspection;
 // -1 means blocked or stale, 0 pending, 1 complete and safe.
-- (NSInteger)unloadInspectionStatus:(NSUInteger)ticket;
+- (NSInteger)unloadInspectionStatus:(NSUInteger)ticket interruptedMain:(BOOL)interrupted;
 - (NSArray<NSDictionary *> *)documentStates;
 - (BOOL)performDocumentAction:(NSString *)script browser:(int)identifier;
 @property(nonatomic) BOOL playbackMuted;
@@ -84,6 +101,7 @@ void HGStopChromium(void (^finished)(void));
 - (BOOL)openTeamsInvite:(NSString *)url;
 - (BOOL)navigate:(NSString *)url;
 - (NSDictionary<NSString *, NSNumber *> *)diagnostics;
+- (void)stopLoading;
 - (void)reload;
 - (void)reloadIgnoringCache;
 - (void)goBack;

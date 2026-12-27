@@ -74,5 +74,26 @@ void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser, int message, bool suc
     s.snapshot=[value isKindOfClass:NSDictionary.class] ? value : nil;
     s.lastRead=CFAbsoluteTimeGetCurrent();
     s.stage=Inspection::ready;
+#ifdef HANGAR_FIXTURE
+    // A hidden, loopback-only test window. Exercise Chromium's trusted click
+    // path without sending mouse events to the user's desktop.
+    bool videoClick = owner_.playXVideo && getenv("HANGAR_X_VIDEO_FIXTURE") &&
+                      [s.snapshot[@"fixtureIndicator"] isEqual:@"x-video-test"];
+    bool accountClick = getenv("HANGAR_WORKSPACE_FIXTURE") &&
+                        [s.snapshot[@"fixtureIndicator"] isEqual:@"workspace-test"];
+    if (videoClick || accountClick) {
+      CefMouseEvent event;
+      event.x = 60;
+      event.y = 30;
+      browser->GetHost()->SendMouseClickEvent(event, MBT_LEFT, false, 1);
+      browser->GetHost()->SendMouseClickEvent(event, MBT_LEFT, true, 1);
+    }
+#endif
+    id clip = s.snapshot[@"xVideo"];
+    if (owner_.playXVideo && main && main->IsSame(browser) &&
+        [clip isKindOfClass:NSDictionary.class] && [s.snapshot[@"origin"] isEqual:@"https://x.com"] &&
+        [stringOf(browser->GetMainFrame()->GetURL()) hasPrefix:@"https://x.com/"]) {
+      owner_.playXVideo(clip);
+    }
   }
 }

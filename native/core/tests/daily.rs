@@ -168,6 +168,187 @@ fn duplicate_or_reuse_account_and_sync_projection() {
     );
 }
 #[test]
+fn google_workspace_federation_stays_in_its_own_browser_context() {
+    use NavigationRoute::*;
+    let mut c = workspace().snapshot().unwrap().connections.remove(0);
+    c.account_provider = "google".into();
+    c.catalog_id = "gmail".into();
+    c.start_url = "https://mail.google.com/".into();
+    c.hosts = vec!["accounts.google.com".into(), "mail.google.com".into()];
+    let google = "https://accounts.google.com/v3/signin/identifier";
+    let tenant = "https://studio.okta.com/app/google/work/sso/saml?SAMLRequest=fixture";
+    let mut r = NavigationRequest {
+        source: google.into(),
+        destination: tenant.into(),
+        method: "GET".into(),
+        subframe: false,
+        new_tab: false,
+        popup: false,
+        gesture: true,
+        redirect: false,
+        activated: false,
+    };
+    for (gesture, redirect, activated, popup, tab) in [
+        (true, false, false, false, false),
+        (false, true, true, false, false),
+        (true, false, false, true, false),
+        (true, false, true, false, true),
+        (false, false, false, false, false),
+    ] {
+        (r.gesture, r.redirect, r.activated, r.popup, r.new_tab) =
+            (gesture, redirect, activated, popup, tab);
+        for method in ["GET", "POST"] {
+            r.method = method.into();
+            assert_eq!(decide_navigation(Some(c.clone()), r.clone()), InPane);
+        }
+    }
+    for destination in [
+        "https://studio.okta-emea.com/login/",
+        "https://studio.oktapreview.com/app/sso",
+    ] {
+        assert!(workspace_sign_in(&c, google, destination, "GET"));
+    }
+    for destination in [
+        "https://studio.okta.com/login/verify",
+        "https://www.google.com/acs",
+        "https://www.google.com/a/example.test/acs",
+        "https://accounts.google.com/samlrp/acs?rpid=fixture",
+    ] {
+        r.destination = destination.into();
+        r.source = tenant.into();
+        assert!(workspace_sign_in(&c, tenant, destination, "POST"));
+        assert_eq!(decide_navigation(Some(c.clone()), r.clone()), InPane);
+    }
+    for url in [
+        "http://studio.okta.com/app",
+        "https://studio.okta.com:9443/",
+        "https://studio.okta.com.evil.test/saml",
+        "https://okta.com/",
+        "https://other.studio.okta.com/",
+        "https://studio-admin.okta.com/",
+        "https://user@studio.okta.com/app/",
+        "https://login.example.test/",
+    ] {
+        assert!(!workspace_sign_in(&c, google, url, "GET"), "{url}");
+    }
+    assert!(!workspace_sign_in(&c, google, tenant, "PUT"));
+    for destination in [
+        "https://www.google.com/acs/other",
+        "https://www.google.com/a/invalid%2Fname.test/acs",
+        "https://www.google.com/a/a..test/acs",
+        "https://www.google.com/a/example.test/acs/other",
+        "https://www.google.com.evil.test/acs",
+    ] {
+        assert!(
+            !workspace_sign_in(&c, tenant, destination, "POST"),
+            "{destination}"
+        );
+    }
+    assert!(!workspace_sign_in(
+        &c,
+        tenant,
+        "https://other.okta.com/",
+        "GET"
+    ));
+    assert!(!workspace_sign_in(
+        &c,
+        tenant,
+        "https://www.google.com/a/example.test/acs",
+        "GET"
+    ));
+    assert!(!workspace_sign_in(
+        &c,
+        tenant,
+        "https://www.google.com/search",
+        "POST"
+    ));
+    assert!(!workspace_sign_in(
+        &c,
+        "https://accounts.google.com.evil.test/",
+        tenant,
+        "GET"
+    ));
+    r.method = "GET".into();
+    r.gesture = true;
+    r.source = c.start_url.clone();
+    r.destination = tenant.into();
+    assert_eq!(decide_navigation(Some(c.clone()), r.clone()), External);
+    r.gesture = false;
+    assert_eq!(decide_navigation(Some(c.clone()), r.clone()), Refuse);
+    assert_eq!(route_navigation(&c, tenant.into(), false, false), Refuse);
+    c.extra_hosts = vec!["login.example.test".into()];
+    assert!(workspace_sign_in(
+        &c,
+        google,
+        "https://login.example.test/verify",
+        "GET"
+    ));
+    assert!(!workspace_sign_in(
+        &c,
+        google,
+        "https://sub.login.example.test/verify",
+        "GET"
+    ));
+    c.catalog_id = "__custom".into();
+    assert!(!workspace_sign_in(&c, google, tenant, "GET"));
+    c.catalog_id = "x".into();
+    c.account_provider = "x".into();
+    assert!(!workspace_sign_in(&c, google, tenant, "GET"));
+}
+#[test]
+fn okta_verification_is_separate_from_external_links_and_web_allowlists() {
+    let mut c = workspace().snapshot().unwrap().connections.remove(0);
+    c.account_provider = "google".into();
+    c.catalog_id = "gmail".into();
+    c.start_url = "https://mail.google.com/".into();
+    c.hosts = vec!["accounts.google.com".into(), "mail.google.com".into()];
+    c.extra_hosts = vec!["login.example.org".into(), "studio-admin.okta.com".into()];
+    let tenant = "https://studio.okta.com";
+    for allowed in [
+        tenant,
+        "https://studio.okta-emea.com:443/",
+        "https://a-1.oktapreview.com/verify",
+    ] {
+        assert!(workspace_okta_site(&c, allowed));
+    }
+    for disallowed in [
+        "http://studio.okta.com",
+        "https://studio.okta.com:8080",
+        "https://studio.okta.com.evil.test",
+        "https://a.studio.okta.com",
+        "https://okta.com",
+        "https://studio-admin.okta.com",
+        "https://-studio.okta.com",
+        "https://user@studio.okta.com",
+        "https://login.example.org",
+        "https://accounts.google.com",
+        "https://mail.google.com",
+        "about:blank",
+    ] {
+        assert!(!workspace_okta_site(&c, disallowed), "{disallowed}");
+    }
+    let deep_link = "com-okta-authenticator:/deviceChallenge?challengeRequest=fixture";
+    for subframe in [true, false] {
+        for clicked in [true, false] {
+            assert_eq!(
+                route_navigation(&c, deep_link.into(), subframe, clicked),
+                NavigationRoute::Refuse
+            );
+        }
+    }
+    assert!(!can_open_web_link(deep_link.into()));
+    c.catalog_id = "__custom".into();
+    assert!(!workspace_okta_site(&c, tenant));
+    c.catalog_id = "gcal".into();
+    assert!(workspace_okta_site(&c, tenant));
+    c.hosts.clear();
+    assert!(!workspace_okta_site(&c, tenant));
+    c.hosts.push("accounts.google.com".into());
+    c.account_provider = "other".into();
+    assert!(!workspace_okta_site(&c, tenant));
+}
+
+#[test]
 fn navigation_and_quiet_policy() {
     let w = workspace();
     let c = w.snapshot().unwrap().connections.remove(0);
@@ -1005,41 +1186,63 @@ fn adding_a_service_names_or_explicitly_shares_its_login() {
 fn browser_handoff_requires_a_clicked_get_and_keeps_auth_sessions() {
     use NavigationRoute::*;
     let mut c = workspace().snapshot().unwrap().connections.remove(0);
-    c.hosts.extend(["accounts.google.com","docs.google.com","drive.google.com","sharepoint.com","chat.google.com"].map(String::from));
+    c.hosts.extend(
+        [
+            "accounts.google.com",
+            "docs.google.com",
+            "drive.google.com",
+            "sharepoint.com",
+            "chat.google.com",
+        ]
+        .map(String::from),
+    );
     let mut r = NavigationRequest {
-        source: "https://example.test/mail".into(), destination: "https://example.test/inbox".into(),
-        method: "GET".into(), subframe: false, new_tab: false, popup: false,
-        gesture: true, redirect: false, activated: false
+        source: "https://example.test/mail".into(),
+        destination: "https://example.test/inbox".into(),
+        method: "GET".into(),
+        subframe: false,
+        new_tab: false,
+        popup: false,
+        gesture: true,
+        redirect: false,
+        activated: false,
     };
-    let route = |r: &NavigationRequest| decide_navigation(Some(c.clone()),r.clone());
+    let route = |r: &NavigationRequest| decide_navigation(Some(c.clone()), r.clone());
     assert_eq!(route(&r), InPane);
     r.new_tab = true;
     assert_eq!(route(&r), External);
     r.destination = "https://accounts.google.co.uk/AccountChooser".into();
     assert_eq!(route(&r), InPane);
     r.new_tab = false;
-    for url in ["https://drive.google.com/drive/u/0", "https://docs.google.com/forms/d/a", "https://forms.gle/f",
-        "https://docs.google.com/document/d/1", "https://docs.google.com/presentation/d/2",
-        "https://docs.google.com/spreadsheets/d/3","https://a.sharepoint.com/sites/123",
-        "https://onedrive.live.com/?cid=a", "https://other.test/path?q=a%2Bb#fragment"] {
+    for url in [
+        "https://drive.google.com/drive/u/0",
+        "https://docs.google.com/forms/d/a",
+        "https://forms.gle/f",
+        "https://docs.google.com/document/d/1",
+        "https://docs.google.com/presentation/d/2",
+        "https://docs.google.com/spreadsheets/d/3",
+        "https://a.sharepoint.com/sites/123",
+        "https://onedrive.live.com/?cid=a",
+        "https://other.test/path?q=a%2Bb#fragment",
+    ] {
         r.destination = url.into();
-        assert_eq!(route(&r),External,"{url}");
+        assert_eq!(route(&r), External, "{url}");
     }
     r.gesture = false;
-    assert_eq!(route(&r),Refuse);
+    assert_eq!(route(&r), Refuse);
     r.redirect = true;
     r.activated = true;
-    assert_eq!(route(&r),External);
+    assert_eq!(route(&r), External);
     r.method = "POST".into();
-    assert_eq!(route(&r),Refuse);
+    assert_eq!(route(&r), Refuse);
     r.method = "GET".into();
     r.source = "https://chat.google.com/chat".into();
     r.subframe = true;
-    assert_eq!(route(&r),External);
+    assert_eq!(route(&r), External);
     r.activated = false;
-    assert_eq!(route(&r),InPane);
+    assert_eq!(route(&r), InPane);
     r.destination = "javascript:void(0)".into();
-    assert_eq!(route(&r),Refuse);
+    assert_eq!(route(&r), Refuse);
 }
 
 #[test]
@@ -1050,15 +1253,25 @@ fn only_direct_sibling_app_links_can_use_configured_routing() {
     let mut r = NavigationRequest {
         source: "https://mail.google.com/mail".into(),
         destination: "https://calendar.google.com/calendar/r/eventedit".into(),
-        method: "GET".into(), subframe: false, new_tab: false, popup: false,
-        gesture: true, redirect: false, activated: false
+        method: "GET".into(),
+        subframe: false,
+        new_tab: false,
+        popup: false,
+        gesture: true,
+        redirect: false,
+        activated: false,
     };
     assert_eq!(sibling_service(&c, r.clone()).as_deref(), Some("gcal"));
     r.new_tab = true;
     assert!(sibling_service(&c, r.clone()).is_none());
     r.new_tab = false;
-    for url in ["https://docs.google.com/forms/d/a", "https://drive.google.com/", "https://example.com",
-        "https://calendar.google.com.evil.test/", "https://calendar.google.com/login"] {
+    for url in [
+        "https://docs.google.com/forms/d/a",
+        "https://drive.google.com/",
+        "https://example.com",
+        "https://calendar.google.com.evil.test/",
+        "https://calendar.google.com/login",
+    ] {
         r.destination = url.into();
         assert!(sibling_service(&c, r.clone()).is_none());
     }
@@ -1068,17 +1281,23 @@ fn only_direct_sibling_app_links_can_use_configured_routing() {
 fn duplicate_account_labels_and_link_targets_are_unambiguous() {
     let w = workspace();
     let mut config: Value = serde_json::from_str(&w.export_config(false).unwrap()).unwrap();
-    for a in config["accounts"].as_array_mut().unwrap() { a["label"] = json!("Work"); }
+    for a in config["accounts"].as_array_mut().unwrap() {
+        a["label"] = json!("Work");
+    }
     let next = w.import_config(config.to_string()).unwrap();
     let snapshot = next.snapshot().unwrap();
     let names = &snapshot.connections;
-    assert_ne!(names[0].account_label,names[2].account_label);
-    assert_eq!(names[0].account_label,names[1].account_label);
-    assert_eq!(names[0].account_name,"Work");
-    for verb in ["open","mute","read"] {
-        assert!(next.resolve_link(format!("hangar://{verb}/gmail"),0,1).is_err());
+    assert_ne!(names[0].account_label, names[2].account_label);
+    assert_eq!(names[0].account_label, names[1].account_label);
+    assert_eq!(names[0].account_name, "Work");
+    for verb in ["open", "mute", "read"] {
+        assert!(next
+            .resolve_link(format!("hangar://{verb}/gmail"), 0, 1)
+            .is_err());
     }
-    assert!(next.resolve_link(format!("hangar://open/{}",names[0].id),0,1).is_ok());
+    assert!(next
+        .resolve_link(format!("hangar://open/{}", names[0].id), 0, 1)
+        .is_ok());
 }
 
 #[test]
@@ -1088,14 +1307,23 @@ fn timed_quiet_is_local_and_new_connections_use_default_zoom() {
     cfg["preferences"]["behaviour"]["defaultZoom"] = json!(1.35);
     cfg["preferences"]["notifications"] = json!({"dnd":true,"dndUntil":2000});
     let w = w.import_config(cfg.to_string()).unwrap();
-    let added = w.applying(WorkspaceCommand::AddService {
-        catalog_id:"gmail".into(), name:"".into(),url:None,
-        account: AccountChoice::Create {label:"New".into()}
-    }).unwrap();
-    assert_eq!(added.snapshot().unwrap().connections.last().unwrap().zoom,1.35);
-    for portable in [true,false] {
-        let export:Value = serde_json::from_str(&added.export_config(portable).unwrap()).unwrap();
-        assert_eq!(export["preferences"]["notifications"]["dnd"],false);
+    let added = w
+        .applying(WorkspaceCommand::AddService {
+            catalog_id: "gmail".into(),
+            name: "".into(),
+            url: None,
+            account: AccountChoice::Create {
+                label: "New".into(),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        added.snapshot().unwrap().connections.last().unwrap().zoom,
+        1.35
+    );
+    for portable in [true, false] {
+        let export: Value = serde_json::from_str(&added.export_config(portable).unwrap()).unwrap();
+        assert_eq!(export["preferences"]["notifications"]["dnd"], false);
         assert!(export["preferences"]["notifications"]["dndUntil"].is_null());
     }
 }

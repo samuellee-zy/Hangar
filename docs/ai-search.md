@@ -1,4 +1,6 @@
-# AI search
+# Earlier AI search experiment
+
+> **Historical record.** The old CLI-powered panel is absent from the Mac build. The native app offers a separate [Muse panel](../native/README.md#muse). The [Mac guide](../native/README.md) and [release checklist](native/release-readiness.md) describe the current app.
 
 Open **Ask AI** in the rail or View menu, or press **⌘⇧L** (Ctrl⇧L elsewhere; rebindable). From a readable inbox thread, **Ask AI about this thread** adds an explicit context chip. The assistant docks beside the current content; at narrow widths it occupies the content area temporarily. Close it or press Escape to return. Closing cancels active work. Panel width is adjustable and saved.
 
@@ -32,8 +34,9 @@ Only the owned assistant main frame may invoke `ai:request`; the rail, service p
 
 ## Verification and release checks
 
-`npm run check` covers typechecking, lint, dependency boundaries, broker account denial, prompt-injection capabilities, fabricated references, budgets, cancellation/late output, source revocation, follow-up isolation, authenticated MCP and process exit/oversized output. `npm run test:e2e` exercises the native panel, all rail positions, compact return, real Electron Escape events, sender checks, streaming and citations with synthetic provider/source fixtures, plus light/dark axe checks.
-
-Run `node scripts/probe-ai-runtimes.mjs` on a machine with both pinned CLIs, or add `codex`/`claude` to check one. It creates temporary fresh profiles, supplies synthetic credentials only to **local mock inference endpoints**, asserts the actual advertised tool manifests, and verifies a host tool call, streamed answer and completion. It makes no paid inference calls and uses no real messages. CI does not require installed providers or live accounts.
+The previous automated coverage included account scope, citation checks, cancellation, source
+revocation, MCP authentication, process exits, and output limits. Electron coverage included the
+native panel, rail layouts, Escape, IPC sender checks, streaming, and light and dark accessibility.
+These cases can guide the next test suite.
 
 These checks prove implementation/protocol behavior; they do **not** establish live account eligibility, real Slack/Gmail OAuth approval, cross-app retrieval quality or provider billing. Before beta, complete the registered test-account trial and the [search evaluation](ai-search-evaluation.md). Public OAuth/provider compliance review, replies, full personal Messenger history, saved transcripts, semantic indexing and proactive searches remain outside this release.

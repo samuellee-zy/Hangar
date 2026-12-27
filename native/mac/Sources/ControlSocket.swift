@@ -6,17 +6,40 @@ import Foundation
 final class ControlSocket {
   private final class Client {
     let source: DispatchSourceRead
+    let writer: DispatchSourceWrite
+    var writing = false
+    var outputClosed = false
+    var stalled: DispatchWorkItem?
+    var output: [(bytes: Data, state: Bool)] = []
+    var offset = 0
+    var lastState: Data?
     var buffer = Data()
     var commands: [TimeInterval] = []
     var pending: Task<Void, Never>?
-    init(_ source: DispatchSourceRead) { self.source = source }
+    init(fd: Int32) {
+      source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+      writer = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .main)
+      // The descriptor must stay open until both dispatch sources have stopped.
+      let stopped = DispatchGroup()
+      stopped.enter()
+      stopped.enter()
+      source.setCancelHandler { stopped.leave() }
+      writer.setCancelHandler { stopped.leave() }
+      stopped.notify(queue: .main) { close(fd) }
+    }
+    func cancel() {
+      stalled?.cancel()
+      source.cancel()
+      writer.cancel()
+      if !writing { writer.resume() }
+    }
   }
   private let listener: DispatchSourceRead
   private var clients: [Int32: Client] = [:]
   private let state: () -> [String: Any]
   private let command: ([String: Any]) async throws -> Void
-  private var last: Data?
   private static let maxLine = 16 * 1024
+  private static let maxOutput = 4 * 1024 * 1024
 
   init(
     directory: URL, state: @escaping () -> [String: Any],
@@ -75,22 +98,29 @@ final class ControlSocket {
       return
     }
     _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-    let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
-    clients[fd] = Client(source)
-    source.setEventHandler { [weak self] in self?.receive(fd) }
-    source.setCancelHandler { close(fd) }
-    source.resume()
-    if let initial = encode(["type": "state", "state": state()]) { send(initial, fd) }
+    let client = Client(fd: fd)
+    clients[fd] = client
+    client.source.setEventHandler { [weak self] in self?.receive(fd) }
+    client.writer.setEventHandler { [weak self] in self?.flush(fd) }
+    client.source.resume()
+    if let initial = encode(["type": "state", "state": state()]) { send(initial, fd, state: true) }
   }
   private func receive(_ fd: Int32) {
     guard let client = clients[fd] else { return }
     var bytes = [UInt8](repeating: 0, count: 4096)
-    let n = read(fd, &bytes, bytes.count)
-    guard n > 0 else {
-      if n == 0 || errno != EAGAIN { drop(fd) }
-      return
+    while clients[fd] === client {
+      let n = read(fd, &bytes, bytes.count)
+      if n < 0 && errno == EINTR { continue }
+      guard n > 0 else {
+        if n == 0 || errno != EAGAIN { drop(fd) }
+        return
+      }
+      client.buffer.append(contentsOf: bytes.prefix(n))
+      parseCommands(client, fd)
+      if !client.outputClosed { return }
     }
-    client.buffer.append(contentsOf: bytes.prefix(n))
+  }
+  private func parseCommands(_ client: Client, _ fd: Int32) {
     while let eol = client.buffer.firstIndex(of: 10) {
       let line = client.buffer.prefix(upTo: eol)
       guard line.count <= Self.maxLine else {
@@ -141,18 +171,75 @@ final class ControlSocket {
     return data
   }
   func publish() {
-    guard !clients.isEmpty, let data = encode(["type": "state", "state": state()]), last != data
+    guard !clients.isEmpty, let data = encode(["type": "state", "state": state()])
     else { return }
-    last = data
-    for fd in Array(clients.keys) { send(data, fd) }
+    for fd in Array(clients.keys) { send(data, fd, state: true) }
   }
-  private func send(_ data: Data, _ fd: Int32) {
-    let sent = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-    if sent != data.count { drop(fd) }
+  private func send(_ data: Data, _ fd: Int32, state: Bool = false) {
+    guard let client = clients[fd], !client.outputClosed else { return }
+    if state {
+      guard client.lastState != data else { return }
+      client.lastState = data
+      // Keep a partially sent line intact. Replace only a waiting snapshot, never a reply.
+      if client.output.last?.state == true, client.output.count > 1 || client.offset == 0 {
+        client.output.removeLast()
+      }
+    }
+    guard client.output.reduce(data.count, { $0 + $1.bytes.count }) <= Self.maxOutput else {
+      drop(fd)
+      return
+    }
+    client.output.append((data, state))
+    if !client.writing { flush(fd) }
   }
-  private func drop(_ fd: Int32) { clients.removeValue(forKey: fd)?.source.cancel() }
+  private func flush(_ fd: Int32) {
+    guard let client = clients[fd], !client.outputClosed else { return }
+    while let first = client.output.first {
+      let sent = first.bytes.withUnsafeBytes {
+        Darwin.write(fd, $0.baseAddress!.advanced(by: client.offset), $0.count - client.offset)
+      }
+      if sent < 0 && errno == EINTR { continue }
+      if sent < 0 && errno == EAGAIN {
+        if !client.writing {
+          client.writing = true
+          let timeout = DispatchWorkItem { [weak self, weak client] in
+            guard let self, let client, self.clients[fd] === client, client.writing else { return }
+            self.drop(fd)
+          }
+          client.stalled = timeout
+          DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: timeout)
+          client.writer.resume()
+        }
+        return
+      }
+      guard sent > 0 else {
+        // A shortcut can send its last command and close before our initial
+        // snapshot or a concurrent state change is written. Drain complete
+        // lines with the usual limits, outside any current parsing callback.
+        client.outputClosed = true
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.clients[fd] === client else { return }
+          self.receive(fd)
+          self.drop(fd)
+        }
+        return
+      }
+      client.offset += sent
+      if client.offset == first.bytes.count {
+        client.output.removeFirst()
+        client.offset = 0
+      }
+    }
+    if client.writing {
+      client.stalled?.cancel()
+      client.stalled = nil
+      client.writing = false
+      client.writer.suspend()
+    }
+  }
+  private func drop(_ fd: Int32) { clients.removeValue(forKey: fd)?.cancel() }
   deinit {
     listener.cancel()
-    for client in clients.values { client.source.cancel() }
+    for client in clients.values { client.cancel() }
   }
 }

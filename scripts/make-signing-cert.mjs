@@ -2,14 +2,8 @@
 //
 // Run once: npm run cert:local
 //
-// Optional. `npm run install:local` signs ad-hoc without it, and ad-hoc is enough for macOS to
-// deliver notifications. What it doesn't give you is a *stable* identity: an ad-hoc signature is a
-// hash of the bundle, so every build is a different app as far as privacy permissions go, and
-// macOS asks again for camera and microphone after each install. A certificate is the same identity
-// every build, so a grant survives rebuilds. See docs/packaging.md, "Signing".
-//
-// This is not a Developer ID. It lets this Mac recognise its own builds and nothing more: another
-// Mac will still refuse the app, and nothing here can be notarised.
+// The local release and installer need the same stable signing identity.
+// Only this Mac trusts that identity. See docs/packaging.md for distribution.
 //
 // What it changes on your Mac, all in your login keychain and all removable in Keychain Access:
 //   - adds a certificate and private key named "Hangar Local"
@@ -37,8 +31,7 @@ if (process.platform !== 'darwin') {
 function run(command, args, { input } = {}) {
   const result = spawnSync(command, args, { stdio: ['pipe', 'inherit', 'inherit'], input });
   if (result.status !== 0) {
-    console.error(`\n✗ ${command} ${args[0]} failed (${result.status ?? result.signal ?? result.error})`);
-    process.exit(1);
+    throw new Error(`${command} ${args[0]} failed (${result.status ?? result.signal ?? result.error})`);
   }
 }
 
@@ -93,7 +86,7 @@ try {
 
   console.log('▸ Trusting it for code signing (macOS will ask for your password)');
   // Per-user trust, code signing only. Without it the identity exists but is not *valid*, and
-  // `find-identity -v` — which electron-builder relies on — does not list it.
+  // `find-identity -v` does not list it.
   run('security', ['add-trusted-cert', '-r', 'trustRoot', '-p', 'codeSign', '-k', KEYCHAIN, cert]);
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
@@ -104,4 +97,4 @@ if (!hasIdentity()) {
   console.error('  Open Keychain Access, find it under "My Certificates", and check its trust settings.');
   process.exit(1);
 }
-console.log(`\n✓ "${NAME}" is ready. \`npm run install:local\` will sign with it from now on.`);
+console.log(`\n✓ "${NAME}" is ready. \`npm run build:release\` will sign with it from now on.`);

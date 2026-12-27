@@ -1,4 +1,6 @@
-# Backlog — what isn't done
+# Earlier desktop backlog
+
+> **Historical record.** These findings cover the September 2026 app. Version pins, paths and test counts below apply to that checkout. The [Mac guide](../native/README.md) and [release checklist](native/release-readiness.md) describe the current app.
 
 Everything Hangar doesn't do yet, why, and what it would take. Categorised by **the kind of
 blocker**, not by feature area, because that's what determines whether something is a decision, a

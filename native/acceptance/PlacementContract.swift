@@ -12,6 +12,26 @@ private struct Check: Error, CustomStringConvertible {
 private func require(_ ok: Bool, _ message: String) throws { if !ok { throw Check(message) } }
 private func pause(_ ms: Int) async throws { try await Task.sleep(for: .milliseconds(ms)) }
 
+#if HANGAR_FIXTURE
+// Host the test window's existing SwiftUI content in an isolated AppKit
+// parent. No system focus is needed and the test target cannot open Verify.
+@MainActor final class SignInTestWindow: NSWindow {
+  var focusedForTest = false
+  override var isKeyWindow: Bool { focusedForTest }
+
+  static func hosting(_ original: NSWindow) throws -> SignInTestWindow {
+    guard let view = original.contentView else { throw Check("Missing test content") }
+    let window = SignInTestWindow(contentRect: view.bounds, styleMask: [.titled, .resizable],
+                                  backing: .buffered, defer: false)
+    original.orderOut(nil)
+    original.contentView = nil
+    window.contentView = view
+    window.orderFront(nil)
+    return window
+  }
+}
+#endif
+
 private final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamOutput {
   private let context = CIContext()
   private var latest: CVPixelBuffer?
@@ -408,11 +428,65 @@ private final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamOutp
 }
 
 @main private enum PlacementContract {
+  // Only touch the generated profile while its browser is closed. Use the same
+  // atomic commits and cleanup queue that the settings sheet uses.
+  @MainActor private static func profileStep(_ action: String, _ home: String) throws {
+    let root = URL(fileURLWithPath: home, isDirectory: true)
+    let directory = try FileManager.default.url(for: .applicationSupportDirectory,
+      in: .userDomainMask, appropriateFor: nil, create: false).appendingPathComponent(profileName)
+    guard let canonical = realpath(directory.path, nil) else { throw Check("Missing profile") }
+    defer { free(canonical) }
+    try require(root.deletingLastPathComponent().path == "/private/tmp"
+      && String(cString: canonical) == home + "/Library/Application Support/" + profileName
+      && FileManager.default.fileExists(atPath: root.appendingPathComponent(".login-test").path),
+      "Expected an isolated profile")
+    let profile = try Profile()
+    switch action {
+    case "legacy":
+      guard profile.savedLogins.count == 1, let login = profile.savedLogins.first,
+        login.recovery, login.accountId == "personal", login.provider == "google",
+        let id = UUID(uuidString: login.storeId)
+      else { throw Check("Missing previous Google profile") }
+      let orphans = try profile.orphanStores()
+      try require(!orphans.contains(id), "Recovery candidate treated as unused")
+      try profile.apply(.addService(catalogId: "gmail", name: "Previous Gmail", url: nil,
+        account: .saved(storeId: login.storeId)))
+      try require(profile.selected?.storeId == login.storeId && profile.savedLogins.isEmpty,
+        "Previous browser profile was not reattached")
+    case "hidden":
+      try require(profile.savedLogins.isEmpty, "A missing or linked directory was offered for recovery")
+    case "remove":
+      try profile.apply(.edit(change: .removeService(service: "fixture-0")))
+      try require(profile.savedLogins.isEmpty, "Calendar still uses this profile")
+      try profile.apply(.edit(change: .removeService(service: "fixture-1")))
+      try require(profile.savedLogins.count == 1, "Expected one inactive login")
+    case "restore":
+      guard let saved = profile.savedLogins.first else { throw Check("No saved login to restore") }
+      try profile.apply(.addService(catalogId: "gmail", name: "Gmail", url: nil,
+        account: .saved(storeId: saved.storeId)))
+      try require(profile.savedLogins.isEmpty && profile.selected?.storeId == saved.storeId,
+        "Restoration did not reattach the selected browser store")
+    case "forget":
+      guard let item = profile.state.connections.first(where: { $0.catalogId == "gmail" })
+      else { throw Check("Missing restored Gmail") }
+      try profile.apply(.edit(change: .removeService(service: item.id)))
+      guard let saved = profile.savedLogins.first else { throw Check("Missing login to forget") }
+      try profile.forgetLogin(saved)
+      try require(profile.savedLogins.isEmpty, "Forgotten login still offered")
+    default: throw Check("Unknown profile action")
+    }
+  }
+
   @MainActor static func main() {
     let env = ProcessInfo.processInfo.environment
     guard let path = env["PLACEMENT_OUTPUT"], let mode = env["PLACEMENT_MODE"],
       env["CFFIXED_USER_HOME"]?.hasPrefix("/private/tmp/hg-") == true
     else { exit(2) }
+    if let action = env["PROFILE_TEST"], let home = env["CFFIXED_USER_HOME"] {
+      do { try profileStep(action, home) }
+      catch { print("Profile check failed", error); exit(1) }
+      return
+    }
     let reduced = mode == "reduced"
     // Scope the system accessibility reading to this fixture process.
     let method = class_getInstanceMethod(
@@ -458,6 +532,10 @@ private final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamOutp
           if attempt % 25 == 5 { Lab.running?.showWindow() }
           if let lab = Lab.running, let window = lab.active?.page?.window {
             if env["WORKFLOW_INPUT"] == "1" {
+              #if HANGAR_FIXTURE
+                let window = try env["HANGAR_SIGNIN_WINDOW_TEST"] == "1"
+                  ? SignInTestWindow.hosting(window) : window
+              #endif
               let driver = PaneControlsContract(lab: lab, window: window, output: URL(fileURLWithPath: path), mode: "workflow")
               try await driver.driveWorkflows()
               return
@@ -486,7 +564,7 @@ private final class Recording: NSObject, SCRecordingOutputDelegate, SCStreamOutp
                   && driver.state.panes.count == 4, "Lost placement on relaunch")
             } else {
               try await driver.rails()
-              try await driver.panes()
+              if env["PLACEMENT_SIDEBAR_ONLY"] != "1" { try await driver.panes() }
               try JSONEncoder().encode(driver.dropCommitMS).write(
                 to: URL(fileURLWithPath: path).appendingPathComponent(mode + "-drop-commit-ms.json"))
             }

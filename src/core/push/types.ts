@@ -1,11 +1,4 @@
-/**
- * Structural types for what the receiver hands back.
- *
- * Declared locally rather than imported from `@eneris/push-receiver` so `push.ts` stays free of
- * runtime imports and can be bundled and run under plain node by the check suite. The library's
- * own types are used in `push-manager.ts`, where the socket actually lives.
- */
-
+// Wire data passed to the push payload extractor.
 export interface MessageEnvelope {
   /** The decrypted payload. Site-defined — see `extractNotification`. */
   message: unknown;

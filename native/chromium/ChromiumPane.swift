@@ -15,6 +15,26 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   var routeProduct: ((ProductLink, String, NSWindow?) -> Bool)?
   var routeSibling: ((String, String, NSWindow?) -> Bool)?
   var routeExternal: ((String) -> Bool)?
+  private let verification = OktaVerification()
+  var verifyingWithOkta: Bool { pageStatus == .signIn && page?.oktaSite != nil }
+  var fastPassBlocked: Bool { verifyingWithOkta && page?.fastPassBlocked == true }
+
+  func startOktaVerify() {
+    guard let page, let site = page.oktaSite, verifyingWithOkta,
+      page.window?.isKeyWindow == true, !page.isHiddenOrHasHiddenAncestor else { return }
+    hiddenNotice = false
+    errorText = nil
+    verification.open(browser: -1) { [weak self, weak page] in
+      self?.page === page && page?.oktaSite == site && page?.window?.isVisible == true
+    }
+  }
+  func resetFastPass() {
+    guard verifyingWithOkta, let page, page.window?.isKeyWindow == true else { return }
+    hiddenNotice = false
+    errorText = page.resetFastPass()
+      ? "FastPass permission reset for this site. Choose FastPass again to let the site ask."
+      : "This Mac still blocks FastPass for this site. Choose another method or check with your IT team."
+  }
   private var pendingURL: String?
   private var pendingTeamsInvites: [String] = []
   private var resumeURL: String?
@@ -191,12 +211,81 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   @Published private(set) var matches = ""
   private var rules: BrowserRules
   @Published private(set) var playing = false
+  private var videoPlayback: XVideoPlayback?
   @Published private(set) var sleeping = true
   @Published private(set) var errorText: String?
+  @Published private(set) var health: ConnectionHealth = .sleeping
+  @Published private var xStatus: ConnectionHealth?
+  var pageStatus: ConnectionHealth {
+    if (health == .loaded || health == .signIn), location == "x.com", let xStatus { return xStatus }
+    return health
+  }
+  @Published private(set) var hiddenNotice = false
+  private var slowLoad: Task<Void, Never>?
+  private var documentCommitted = false
+  // CEF can finish an interrupted frame with its original HTTP status.
+  // Only the next main document may clear that interruption.
+  private var interruptedDocument = false
+  // A network failure after the document started can leave an editor
+  // intact. Keep it accessible underneath an inline recovery notice.
+  var needsRecoveryView: Bool {
+    switch health {
+    case .unavailable: true
+    case .failed(let code): code < 0 && !documentCommitted
+    default: false
+    }
+  }
+  private(set) var responseCode: Int?
+  #if HANGAR_FIXTURE
+    private(set) var documentStarts = 0
+    private(set) var documentReplies = 0
+    private(set) var sleepAttempts = 0
+    private static let publicCheck = ProcessInfo.processInfo.environment["HANGAR_PUBLIC_CHECK"] == "1"
+    private var videoCheck: String?
+    private(set) var verificationEvents: [String] = []
+    var anonymousPageIndicator: String? {
+      guard Self.publicCheck, let page, !sleeping else { return nil }
+      page.pollDocuments()
+      if let videoCheck { return videoCheck }
+      let result = page.documentStates().first { $0["main"] as? Bool == true }
+      return (result?["state"] as? [String: Any])?["fixtureIndicator"] as? String
+    }
+  #endif
+  var notice: String? {
+    if hiddenNotice { return nil }
+    if let errorText { return errorText }
+    if health == .refused, let host = lastRefusedHost {
+      if refusedHTTP { return "Hangar stopped an unencrypted redirect to " + host + ". Use the secure site to sign in." }
+      return "Hangar blocked a redirect to " + host + ". Check the site before allowing it in connection settings."
+    }
+    return pageStatus.message
+  }
+  private func beginLoad() {
+    slowLoad?.cancel()
+    documentCommitted = false
+    if xStatus != nil { xStatus = nil }
+    responseCode = nil
+    hiddenNotice = false
+    errorText = nil
+    lastRefusedHost = nil
+    refusedHTTP = false
+    health = .loading
+    slowLoad = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(20)) } catch { return }
+      guard let self, self.health == .loading else { return }
+      self.health = .slow
+    }
+  }
+  func hideNotice() { hiddenNotice = true; errorText = nil }
+  func openWebsite() {
+    guard let url = ConnectionHealth.browserHome(connection.startUrl) else { return }
+    openDefault(url.absoluteString)
+  }
   @Published private(set) var busy = false
   @Published private(set) var canGoBack = false
   @Published private(set) var location = ""
-  private var lastRefusedHost: String?
+  private(set) var lastRefusedHost: String?
+  private var refusedHTTP = false
   private var mainFrameActions = 0
   private var externalOpens = 0
   var hitSummary: [String: Any] {
@@ -209,6 +298,19 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   init(connection: BrowserConnection, rules: BrowserRules, playback: String) throws {
     self.connection = connection
     self.rules = rules
+    super.init()
+    verification.problem = { [weak self] message in
+      self?.hiddenNotice = false
+      self?.errorText = message
+    }
+    #if HANGAR_FIXTURE
+      if Self.publicCheck && ProcessInfo.processInfo.environment["HANGAR_WORKSPACE_FIXTURE"] == "1" {
+        verification.record = { [weak self] event in
+          guard let self, self.verificationEvents.count < 12 else { return }
+          self.verificationEvents.append(event)
+        }
+      }
+    #endif
   }
   static func compileRules(_ text: String, deferred: Bool = false) async throws -> BrowserRules {
     try await Task.detached(priority: .userInitiated) {
@@ -224,6 +326,47 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   }
   private func makePage() -> HGChromiumView {
     let view = HGChromiumView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    let videos = connection.catalogId == "x" && serviceOrigin("https://x.com/") ? XPageVideos() : nil
+    if let videos {
+      view.xVideoResponse = { videos.receive($0) }
+      view.playXVideo = { [weak self, weak view] request in
+        #if HANGAR_FIXTURE
+          if Self.publicCheck {
+            if ProcessInfo.processInfo.environment["HANGAR_X_VIDEO_FIXTURE"] == "1",
+              let self, let window = view?.window, self.videoCheck == nil
+            {
+              self.videoCheck = "video-opening"
+              let sources = videos.options(for: request)
+              Task { @MainActor [weak self] in
+                self?.videoCheck = await XVideoContract.verify(post: request["post"], urls: sources, window: window)
+              }
+            }
+            return
+          }
+        #endif
+        guard let self, let view, let window = view.window,
+          self.connection.catalogId == "x", self.videoPlayback == nil,
+          self.surfaces.contains(where: { $0 === view }),
+          !view.isHiddenOrHasHiddenAncestor, window.isKeyWindow, window.attachedSheet == nil
+        else { return }
+        let post = request["post"] ?? ""
+        var openPost: (() -> Void)?
+        if XVideoIndex.numeric(post) {
+          openPost = { [weak self] in self?.openDefault("https://x.com/i/status/" + post) }
+        }
+        let playback = XVideoPlayback(sources: videos.options(for: request), muted: self.connection.muted,
+                                      useSystemNetwork: HGUsesSystemProxy())
+        self.videoPlayback = playback
+        self.playing = true
+        playback.present(in: window, label: self.connection.accountLabel, openPost: openPost) {
+          [weak self, weak view, weak playback] in
+          guard let self, self.videoPlayback === playback else { return }
+          self.videoPlayback = nil
+          self.playing = self.surfaces.contains { $0.playing }
+          if view?.window?.isVisible == true { view?.focusBrowser() }
+        }
+      }
+    }
     view.setAccessibilityLabel(connection.name + ", " + connection.accountLabel)
     view.playbackMuted = connection.muted
     view.blocking = connection.blockAds
@@ -304,10 +447,15 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
           self.openDefault(chatFileDestination(destination: raw) ?? raw)
         } else { self.openExternal(raw) }
       case .refuse:
-        if !subframe {
-          self.lastRefusedHost = URL(string: raw)?.host
-          self.errorText =
-            "Navigation to " + (self.lastRefusedHost ?? "this address") + " was refused."
+        if !subframe, self.page === view {
+          let refused = URL(string: raw)
+          self.lastRefusedHost = refused?.host(percentEncoded: true)
+          self.refusedHTTP = refused?.scheme?.lowercased() == "http"
+          self.hiddenNotice = false
+          self.errorText = nil
+          self.responseCode = nil
+          self.slowLoad?.cancel()
+          self.health = .refused
         }
       }
       return false
@@ -316,6 +464,12 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     view.inspectionScript =
       Self.inspectionRules[connection.catalogId]?["inspect"] as? String
       ?? "HangarPage.inspect({},null,null,unloading)"
+    #if HANGAR_FIXTURE
+      if Self.publicCheck, let script = view.inspectionScript,
+        let indicator = try? bundledText("public-page", "js") {
+        view.inspectionScript = "({...(" + script + "), fixtureIndicator: (\n" + indicator + "\n)})"
+      }
+    #endif
     view.customCSS = connection.customCss
     view.enablesPush = webPush?.allowed(connection) == true
     if let origin = pushOrigin(), let json = try? JSONEncoder().encode(origin),
@@ -326,6 +480,31 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     }
     view.customJS = connection.customJs
     view.serviceOrigin = { [weak self] in self?.serviceOrigin($0) == true }
+    view.workspaceSignIn = { [weak self] source, destination, method in
+      guard let self, self.connection.accountProvider == "google" else { return false }
+      return workspaceSignIn(connection: self.connection, source: source, destination: destination, method: method)
+    }
+    if connection.accountProvider == "google" {
+      view.oktaOrigin = { [weak self] site in
+        guard let self else { return false }
+        return workspaceOktaSite(connection: self.connection, site: site)
+      }
+      view.verifyRequest = { [weak self, weak view] site, link, browser, window, current, reply in
+        guard let self, let view, let host = URL(string: site)?.host(percentEncoded: true),
+          workspaceOktaSite(connection: self.connection, site: site) else { reply(false); return }
+        let store = self.connection.storeId
+        self.verification.request(site: host, service: self.connection.name, raw: link,
+          browser: browser, window: window, current: { [weak self, weak view] in
+            guard let self, let view, self.connection.storeId == store,
+              self.page === view || self.popouts.values.contains(view) else { return false }
+            #if !HANGAR_FIXTURE
+              guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return false }
+            #endif
+            return current()
+          }, reply: reply)
+      }
+      view.dismissVerification = { [weak self] browser in self?.verification.dismiss(browser) }
+    }
     view.trustedOrigin = { [weak self] raw in
       guard let self, let url = URLComponents(string: raw),
         let home = URLComponents(string: self.connection.startUrl)
@@ -346,14 +525,35 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
       if canOpenWebLink(destination: raw) { self?.openDefault(raw) }
     }
     view.addressChanged = { [weak self, weak view] raw in
+      let url = URL(string: raw)
+      let host = url?.host ?? ""
+      if let videos, host != "x.com" || XVideoIndex.isPrivatePath(url?.path ?? "") {
+        videos.reset()
+      }
       guard let self, self.page === view else { return }
-      self.location = URL(string: raw)?.host ?? ""
+      if host != self.location { self.location = host }
+      if !host.isEmpty && (self.health == .loaded || self.health == .signIn) {
+        let next = ConnectionHealth.page(raw)
+        if self.health != next { self.health = next }
+      }
       if let view { self.updateHistory(view.canGoBack) }
       if self.serviceOrigin(raw), raw.utf8.count <= 8192 { self.resumeURL = raw }
     }
+    // Chromium's busy indicator also covers frames and in-document history.
+    // Those do not produce another main-document result.
+    view.documentStarted = { [weak self, weak view] in
+      videos?.reset()
+      guard let self, let view, self.page === view else { return }
+      #if HANGAR_FIXTURE
+        self.documentStarts += 1
+      #endif
+      if self.health != .loading { self.beginLoad() }
+      self.interruptedDocument = false
+      self.documentCommitted = true
+    }
     view.loadingChanged = { [weak self, weak view] loading, back in
       if let self, let view, self.page === view {
-        self.busy = loading
+        if loading != self.busy { self.busy = loading }
         self.updateHistory(back)
         if let url = self.pendingURL, view.navigate(url) { self.pendingURL = nil }
         if !self.pendingTeamsInvites.isEmpty {
@@ -363,7 +563,60 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
         }
       }
     }
-    view.loadFailed = { [weak self] message in self?.errorText = message }
+    view.documentResult = { [weak self, weak view] code, raw in
+      guard let self, let view, self.page === view else { return }
+      #if HANGAR_FIXTURE
+        self.documentReplies += 1
+        if Self.publicCheck, self.verification.record != nil,
+           let url = URL(string: raw), url.host == "fictional-organization.okta.com" {
+          self.verification.cancelLoopback = url.lastPathComponent == "loopback-cancel"
+          if url.lastPathComponent == "loopback-reset", view.fastPassBlocked, view.resetFastPass() {
+            self.verification.record?("reset")
+          }
+        }
+      #endif
+      if code > 0 && self.interruptedDocument { return }
+      if code < 0 || code >= 400 {
+        self.hiddenNotice = false
+        self.errorText = nil
+        if code < 0 {
+          self.interruptedDocument = true
+          // A new navigation can fail before OnLoadStart. The previous
+          // page's commit does not belong to that request.
+          let receiving = self.health == .loading || self.health == .slow
+          self.documentCommitted = self.documentCommitted && receiving
+            && !(-299 ... -200).contains(code) && code != -107
+        }
+        self.health = .failed(code)
+      } else if (200..<300).contains(code), let host = URL(string: raw)?.host, !host.isEmpty {
+        // Transient redirects and Chromium's own internal error documents are not successes.
+        guard self.health != .refused, self.health != .unavailable else { return }
+        self.health = ConnectionHealth.page(raw)
+      } else { return }
+      self.responseCode = code
+      self.slowLoad?.cancel()
+    }
+    view.rendererStopped = { [weak self, weak view] in
+      guard let self, let view, self.page === view || self.popouts.values.contains(view) else { return }
+      self.hiddenNotice = false
+      if self.page === view {
+        self.slowLoad?.cancel()
+        self.health = .unavailable
+        self.responseCode = nil
+        self.errorText = "The page stopped responding. Retry to reopen it with the same profile."
+      } else {
+        self.errorText = "A separate window stopped responding. Close that window and reopen it."
+      }
+    }
+    view.loadFailed = { [weak self, weak view] message in
+      guard let self, let view, self.page === view || self.popouts.values.contains(view) else { return }
+      self.errorText = message
+      self.hiddenNotice = false
+      if self.page === view && !view.mainBrowserReady {
+        self.health = .unavailable
+        self.slowLoad?.cancel()
+      }
+    }
     return view
   }
   private func updateHistory(_ back: Bool) {
@@ -398,6 +651,10 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     openDefault(raw)
   }
   private func openDefault(_ raw: String) {
+    #if HANGAR_FIXTURE
+      // Opt-in anonymous page checks must not open a real browser account.
+      if Self.publicCheck { return }
+    #endif
     guard openLinkInBrowser(raw) else { return }
     externalOpens += 1
   }
@@ -414,6 +671,7 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     open(view)
   }
   private func open(_ view: HGChromiumView) {
+    if view === page { beginLoad() }
     let address = entryURL(resumeURL.flatMap { serviceOrigin($0) ? $0 : nil } ?? connection.startUrl)
     guard
       routeNavigation(
@@ -421,6 +679,7 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
         == .inPane,
       view.openURL(address, storeID: connection.storeId)
     else {
+      if view === page { health = .unavailable; slowLoad?.cancel() }
       errorText = "Chromium could not open this connection."
       return
     }
@@ -429,6 +688,7 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     let previous = connection
     guard next != previous else { return }
     connection = next
+    if next.muted != previous.muted { videoPlayback?.player.isMuted = next.muted }
     for view in [page].compactMap({ $0 }) + popouts.values {
       if view === page && next.zoom != previous.zoom { view.pageZoom = next.zoom }
       view.customJS = next.customJs
@@ -449,19 +709,27 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
       view.enablesPush = webPush?.allowed(connection) == true
       view.pollDocuments()
     }
-    for (view, row) in documents { inspectSubscription(view, row: row) }
-    let current = ([page].compactMap { $0 } + popouts.values).contains { $0.playing }
+    for (view, row) in documents {
+      inspectSubscription(view, row: row)
+      if connection.catalogId == "x", view === page, row["main"] as? Bool == true,
+        let state = row["state"] as? [String: Any], state["origin"] as? String == "https://x.com" {
+        let status: ConnectionHealth? = state["xLogin"] as? Bool == true ? .signIn
+          : state["xError"] as? Bool == true ? .siteError : nil
+        if xStatus != status { xStatus = status }
+      }
+    }
+    let current = videoPlayback != nil || surfaces.contains { $0.playing }
     if current != playing { playing = current }
   }
   private var canInspect: Bool {
     guard let page else { return false }
-    return !busy && !hasCall && !page.downloading && !page.hasPopup && popouts.isEmpty
+    return !busy && !hasCall && videoPlayback == nil && !page.downloading && !page.hasPopup && popouts.isEmpty
       && canUnload(playing: page.playing, capturing: page.capturing, childWindowOpen: false)
   }
 
   // Inspect all affected pages concurrently. Never close a subset while another
   // page is still being checked. The caller commits synchronously on the main actor.
-  static func checkUnload(_ panes: [BrowserPane]) async throws {
+  static func checkUnload(_ panes: [BrowserPane], forRetry: Bool = false) async throws {
     let blocked = LabError("Save drafts, finish capture, calls and downloads, and close child windows before continuing. Pages that cannot be checked stay awake.")
     var checks: [(BrowserPane, HGChromiumView, UInt)] = []
     for pane in panes {
@@ -483,7 +751,10 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
     while !interrupted && ContinuousClock.now < deadline {
       try Task.checkCancellation()
       guard checks.allSatisfy({ $0.0.page === $0.1 && $0.0.canInspect }) else { throw blocked }
-      let results = checks.map { $0.1.unloadInspectionStatus($0.2) }
+      let results = checks.map { pane, view, ticket in
+        let interrupted = forRetry && pane.documentCommitted && (pane.responseCode ?? 0) < 0
+        return view.unloadInspectionStatus(ticket, interruptedMain: interrupted)
+      }
       guard !results.contains(-1) else { throw blocked }
       if results.allSatisfy({ $0 == 1 }) { return }
       try await Task.sleep(for: .milliseconds(12))
@@ -492,16 +763,27 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   }
   func sleep(ifStillEligible: () -> Bool = { true }) async throws {
     guard !sleeping else { return }
+    #if HANGAR_FIXTURE
+      sleepAttempts += 1
+    #endif
     try await Self.checkUnload([self])
     guard ifStillEligible() else { throw LabError("This connection is in use again.") }
     dispose()
   }
   func dispose() {
+    videoPlayback?.close()
+    videoPlayback = nil
+    playing = false
     for window in Array(popouts.keys) { window.close() }
     page?.closePage()
     page?.removeFromSuperview()
     page = nil
     sleeping = true
+    slowLoad?.cancel()
+    slowLoad = nil
+    health = .sleeping
+    responseCode = nil
+    pendingURL = nil
     pendingTeamsInvites.removeAll()
     updateHistory(false)
     busy = false
@@ -541,11 +823,52 @@ final class BrowserPane: NSObject, ObservableObject, NSWindowDelegate {
   }
   func findText(_ text: String) { page?.findText(text) }
   func retry() {
-    let blankAfterError = errorText != nil && location.isEmpty
+    let status = pageStatus
+    let home = status.message != nil || (errorText != nil && location.isEmpty)
+    // A site error, an HTTP error or even an unfinished response can
+    // contain an interactive editor. A request awaiting headers cannot.
+    let checkDraft: Bool
+    switch status {
+    case .refused, .siteError: checkDraft = true
+    case .failed: checkDraft = !needsRecoveryView
+    case .slow: checkDraft = documentCommitted
+    default: checkDraft = false
+    }
     errorText = nil
-    if page == nil { wake() }
-    else if blankAfterError { navigate(connection.startUrl) }
-    else { page?.reload() }
+    guard let current = page else { wake(); return }
+    if health == .unavailable && !current.mainBrowserReady {
+      // Retrying a failed main view must never end a call in another window.
+      current.closePage()
+      current.removeFromSuperview()
+      page = nil
+      wake()
+    } else if checkDraft && (documentCommitted || !location.isEmpty) {
+      Task {
+        do {
+          guard page === current, pageStatus == status else { return }
+          if status == .slow && busy {
+            // Finalize the current document without navigating away. Keep
+            // the same complete-frame inspection that protects normal sleep.
+            interruptedDocument = true
+            current.stopLoading()
+            let deadline = ContinuousClock.now + .seconds(1)
+            while page === current && busy && ContinuousClock.now < deadline {
+              try await Task.sleep(for: .milliseconds(15))
+            }
+            guard page === current, pageStatus == status else { return }
+          }
+          try await Self.checkUnload([self], forRetry: true)
+          guard page === current, pageStatus == status else { return }
+          beginLoad()
+          navigate(connection.startUrl)
+        } catch {
+          if page === current, pageStatus == status { errorText = error.localizedDescription }
+        }
+      }
+    } else if home {
+      beginLoad()
+      navigate(connection.startUrl)
+    } else { current.reload() }
   }
 }
 struct WebSurface: NSViewRepresentable {

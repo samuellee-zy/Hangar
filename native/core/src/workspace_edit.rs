@@ -1,4 +1,4 @@
-//! Native editing preserves the Electron rail order and account identifiers in the stored configuration.
+//! Native editing preserves rail order and account identifiers in the stored configuration.
 use crate::workspace::{array, find_mut, invalid, item_services, Result};
 use serde_json::{json, Value};
 use uuid::Uuid;

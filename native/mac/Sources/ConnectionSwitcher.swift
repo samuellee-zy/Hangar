@@ -4,6 +4,7 @@ import SwiftUI
 enum SwitcherTarget: Hashable {
   case connection(workspace: String, service: String)
   case command(String)
+  case add(String)
 }
 
 private struct SwitcherRow: Identifiable {
@@ -21,6 +22,7 @@ private struct SwitcherRow: Identifiable {
     switch id {
     case .connection(let w, let s): "connection-" + w + "-" + s
     case .command(let command): "command-" + command
+    case .add: "switcher-add"
     }
   }
 }
@@ -37,6 +39,8 @@ struct ConnectionSwitcher: View {
 
   private var rows: [SwitcherRow] {
     let words = query.split(whereSeparator: \.isWhitespace)
+    let normalized = words.map { $0.lowercased() }.sorted()
+    let suggestion = profile.connectionCatalog?.exactChoice(query)
     let state = profile.state
     let spaces = state.workspaces.filter { $0.id == state.activeId } + state.workspaces.filter { $0.id != state.activeId }
     let byID = Dictionary(uniqueKeysWithValues: state.connections.map { ($0.id, $0) })
@@ -49,13 +53,16 @@ struct ConnectionSwitcher: View {
       for id in space.services {
         guard let c = byID[id] else { continue }
         let label = identities[id]?.label ?? c.accountLabel
-        guard matches([c.name, label, space.name, c.catalogId], words: words) else { continue }
+        let terms = words.isEmpty ? [] : profile.connectionCatalog?.terms(for: c) ?? [c.catalogId]
+        let exactApp = suggestion?.custom == false && suggestion?.id == c.catalogId
+        guard exactApp || matches([c.name, label, space.name] + terms, words: words) else { continue }
         let rank = ranks[id] ?? Int.max
         // A connection may appear in several imported workspaces. Recents opens the current one first.
         if words.isEmpty && !seen.insert(id).inserted { continue }
         let section = words.isEmpty && rank < Int.max ? "Recent" : "Connections"
         let identityWords = (c.name + " " + c.accountLabel).lowercased().split(whereSeparator: \.isWhitespace)
-        let exact = !words.isEmpty && words.map { $0.lowercased() }.sorted() == identityWords.map(String.init).sorted()
+        let exact = !words.isEmpty && (exactApp || normalized == identityWords.map(String.init).sorted()
+          || ([c.name] + terms).contains { $0.localizedCaseInsensitiveCompare(query) == .orderedSame })
         let inIdentity = matches([c.name, c.accountLabel], words: words)
         rows.append(SwitcherRow(id: .connection(workspace: space.id, service: id), section: section,
           title: c.name + " · " + label, workspace: space.name, accountLabel: label, connection: c, relevance: exact ? 0 : inIdentity ? 1 : 2, recency: rank))
@@ -63,6 +70,11 @@ struct ConnectionSwitcher: View {
     }
     rows.sort {
       ($0.relevance, $0.recency) < ($1.relevance, $1.recency)
+    }
+    if let app = suggestion, app.custom ? rows.isEmpty : !rows.contains(where: { $0.connection?.catalogId == app.id }) {
+      let add = SwitcherRow(id: .add(query), section: "Connections", title: app.custom ? "Add website…" : "Add " + app.name + "…",
+        workspace: app.host, connection: nil, relevance: 0, recency: Int.max)
+      rows.insert(add, at: rows.firstIndex { $0.relevance > 0 } ?? rows.endIndex)
     }
     for action in lab.commands where action.id != "palette"
       && (words.isEmpty ? action.id == "toggle-muse" : matches([action.label], words: words)) {
@@ -91,8 +103,14 @@ struct ConnectionSwitcher: View {
         Button("Close") { lab.palette = false }.keyboardShortcut(.cancelAction)
       }.padding(12).workspaceRule()
       if results.isEmpty {
-        ContentUnavailableView("No matches", systemImage: "magnifyingglass",
-          description: Text("Try an app, account, workspace or command."))
+        ContentUnavailableView {
+          Label("No matches", systemImage: "magnifyingglass")
+        } description: {
+          Text("Try another name or search for a new app.")
+        } actions: {
+          Button("Add connection…") { lab.chooseInSwitcher(.add(query)) }
+            .accessibilityIdentifier("switcher-add")
+        }
       } else {
         ScrollViewReader { proxy in
           ScrollView {
@@ -105,12 +123,12 @@ struct ConnectionSwitcher: View {
                 Button { lab.chooseInSwitcher(row.id) } label: {
                   HStack(spacing: 9) {
                     if let c = row.connection {
-                      if let image = profile.icon(for: c.id) {
+                      if let image = profile.icon(for: c) {
                         Image(nsImage: image).resizable().scaledToFit().frame(width: 20, height: 20)
                       } else { ServiceIcon(slug: c.icon) }
                       ConnectionTitle(connection: c, accountLabel: row.accountLabel)
                     } else {
-                      Image(systemName: "command").frame(width: 20)
+                      Image(systemName: row.section == "Commands" ? "command" : "plus").frame(width: 20)
                       Text(row.title).font(.callout)
                     }
                     Spacer(minLength: 6)
@@ -135,11 +153,14 @@ struct ConnectionSwitcher: View {
 }
 
 // Handle navigation in the field editor so the insertion point stays in the query.
-private struct SwitcherSearch: NSViewRepresentable {
+struct SwitcherSearch: NSViewRepresentable {
   @Binding var text: String
   let move: (Int) -> Void
   let submit: () -> Void
   let cancel: () -> Void
+  var placeholder = "Find an app, account or command"
+  var label = "Find a connection or command"
+  var identifier = "switcher-search"
 
   final class Coordinator: NSObject, NSSearchFieldDelegate {
     var owner: SwitcherSearch
@@ -176,10 +197,12 @@ private struct SwitcherSearch: NSViewRepresentable {
   func makeNSView(context: Context) -> NSSearchField {
     let field = SearchField()
     field.delegate = context.coordinator
-    field.placeholderString = "Find an app, account or command"
-    field.setAccessibilityLabel("Find a connection or command")
-    field.setAccessibilityIdentifier("switcher-search")
-    field.setAccessibilityHelp("Use the arrow keys to select a result and Return to open it.")
+    field.placeholderString = placeholder
+    field.setAccessibilityLabel(label)
+    field.setAccessibilityIdentifier(identifier)
+    field.setAccessibilityHelp(identifier == "add-search"
+      ? "Use the arrow keys to select an app. Choose a login if needed, then press Return."
+      : "Use the arrow keys to select a result and Return to open it.")
     field.setContentHuggingPriority(.defaultLow, for: .horizontal)
     return field
   }

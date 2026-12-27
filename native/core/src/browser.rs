@@ -11,7 +11,7 @@ pub enum NavigationRoute {
 
 fn allowed(url: &Url, hosts: &[String]) -> bool {
     url.host_str().is_some_and(|host| {
-        // Electron also accepts Google’s regional Accounts redirects for a Google-enabled connection.
+        // Allow Google’s regional Accounts redirects for a Google-enabled connection.
         let regional = host
             .strip_prefix("accounts.google.")
             .and_then(|suffix| {
@@ -50,6 +50,91 @@ fn https_product_url(raw: &str) -> Option<Url> {
         && url.username().is_empty()
         && url.password().is_none())
     .then_some(url)
+}
+
+fn valid_dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+// An Okta tenant is a single organization, never the whole parent domain.
+// Custom identity domains must be named explicitly in this connection's settings.
+fn workspace_identity_host(connection: &BrowserConnection, host: &str) -> bool {
+    okta_tenant(host)
+        || connection
+            .extra_hosts
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(host))
+}
+
+fn okta_tenant(host: &str) -> bool {
+    [".okta.com", ".okta-emea.com", ".oktapreview.com"]
+        .iter()
+        .filter_map(|suffix| host.strip_suffix(suffix))
+        .any(|org| valid_dns_label(org) && !org.ends_with("-admin"))
+}
+
+fn google_workspace(connection: &BrowserConnection) -> bool {
+    connection.account_provider == "google"
+        && !matches!(connection.catalog_id.as_str(), "custom" | "__custom")
+        && connection.hosts.iter().any(|h| h == "accounts.google.com")
+}
+
+/// Eligible to ask for same-device verification. Allowing a web host in
+/// connection settings never grants it access to a Mac app or local services.
+#[uniffi::export]
+pub fn workspace_okta_site(connection: &BrowserConnection, site: &str) -> bool {
+    google_workspace(connection)
+        && https_product_url(site).is_some_and(|url| url.host_str().is_some_and(okta_tenant))
+}
+
+// Keep the original request, including any provider-owned POST, in Chromium's
+// existing account context. This grants no new trust to mail links, scripts,
+// media prompts or a second identity provider.
+#[uniffi::export]
+pub fn workspace_sign_in(
+    connection: &BrowserConnection,
+    source: &str,
+    destination: &str,
+    method: &str,
+) -> bool {
+    if !google_workspace(connection) || !matches!(method, "GET" | "POST") {
+        return false;
+    }
+    let (Some(from), Some(to)) = (https_product_url(source), https_product_url(destination)) else {
+        return false;
+    };
+    let (Some(origin), Some(target)) = (from.host_str(), to.host_str()) else {
+        return false;
+    };
+    if origin == "accounts.google.com" {
+        return workspace_identity_host(connection, target);
+    }
+    if !workspace_identity_host(connection, origin) {
+        return false;
+    }
+    if origin == target || target == "accounts.google.com" {
+        return true;
+    }
+    // Legacy Workspace SAML profiles can submit to either of these Google
+    // assertion consumer endpoints. Keep other paths out of the connection.
+    if target == "www.google.com" && method == "POST" {
+        let path = to.path().strip_suffix('/').unwrap_or(to.path());
+        return path == "/acs"
+            || path
+                .strip_prefix("/a/")
+                .and_then(|p| p.strip_suffix("/acs"))
+                .is_some_and(|domain| {
+                    domain.len() <= 253
+                        && domain.contains('.')
+                        && domain.split('.').all(valid_dns_label)
+                });
+    }
+    false
 }
 
 #[uniffi::export]
@@ -243,34 +328,79 @@ pub struct NavigationRequest {
 }
 
 fn authentication(url: &Url) -> bool {
-    if url.scheme() != "https" || url.port().is_some() { return false; }
-    allowed(url, &["accounts.google.com".into()]) ||
-    matches!(url.host_str(), Some(
-        "accounts.youtube.com" | "myaccount.google.com" | "gds.google.com" |
-        "login.microsoftonline.com" | "passwordreset.microsoftonline.com" | "login.live.com" |
-        "login.microsoft.com" | "account.live.com" | "signup.live.com" |
-        "appleid.apple.com" | "idmsa.apple.com" | "id.atlassian.com" |
-        "auth.atlassian.com" | "auth.muse.ai" | "auth.meta.com"
-    )) || url.path_segments().is_some_and(|mut parts| matches!(parts.next(),
-        Some("login" | "signin" | "sign_in" | "auth" | "oauth" | "oauth2" | "sso" | "verify")))
-        || url.query_pairs().any(|(k,_)| matches!(k.as_ref(), "SAMLRequest" | "client_id"))
+    if url.scheme() != "https" || url.port().is_some() {
+        return false;
+    }
+    allowed(url, &["accounts.google.com".into()])
+        || matches!(
+            url.host_str(),
+            Some(
+                "accounts.youtube.com"
+                    | "myaccount.google.com"
+                    | "gds.google.com"
+                    | "login.microsoftonline.com"
+                    | "passwordreset.microsoftonline.com"
+                    | "login.live.com"
+                    | "login.microsoft.com"
+                    | "account.live.com"
+                    | "signup.live.com"
+                    | "appleid.apple.com"
+                    | "idmsa.apple.com"
+                    | "id.atlassian.com"
+                    | "auth.atlassian.com"
+                    | "auth.muse.ai"
+                    | "auth.meta.com"
+            )
+        )
+        || url.path_segments().is_some_and(|mut parts| {
+            matches!(
+                parts.next(),
+                Some(
+                    "login" | "signin" | "sign_in" | "auth" | "oauth" | "oauth2" | "sso" | "verify"
+                )
+            )
+        })
+        || url
+            .query_pairs()
+            .any(|(k, _)| matches!(k.as_ref(), "SAMLRequest" | "client_id"))
 }
 
 fn document_link(url: &Url) -> bool {
     let host = url.host_str().unwrap_or("");
-    matches!(host, "docs.google.com" | "sheets.google.com" | "slides.google.com" |
-        "drive.google.com" | "forms.gle" | "forms.google.com" | "1drv.ms" | "onedrive.com" |
-        "onedrive.live.com" | "onedrive.cloud.microsoft" | "sharepoint.com")
-        || host.ends_with(".sharepoint.com") || host.ends_with(".onedrive.com")
+    matches!(
+        host,
+        "docs.google.com"
+            | "sheets.google.com"
+            | "slides.google.com"
+            | "drive.google.com"
+            | "forms.gle"
+            | "forms.google.com"
+            | "1drv.ms"
+            | "onedrive.com"
+            | "onedrive.live.com"
+            | "onedrive.cloud.microsoft"
+            | "sharepoint.com"
+    ) || host.ends_with(".sharepoint.com")
+        || host.ends_with(".onedrive.com")
         || chat_file_destination(url.as_str().to_owned()).is_some()
 }
 
 /// A direct in-place click may target a sibling app in this provider. A
 /// matching domain in a custom connection never overrides a browser handoff.
 #[uniffi::export]
-pub fn sibling_service(connection: &BrowserConnection, request: NavigationRequest) -> Option<String> {
+pub fn sibling_service(
+    connection: &BrowserConnection,
+    request: NavigationRequest,
+) -> Option<String> {
     let r = request;
-    if !r.gesture || r.new_tab || r.popup || r.subframe || r.redirect || r.activated || r.method != "GET" {
+    if !r.gesture
+        || r.new_tab
+        || r.popup
+        || r.subframe
+        || r.redirect
+        || r.activated
+        || r.method != "GET"
+    {
         return None;
     }
     let url = https_product_url(&r.destination)?;
@@ -284,42 +414,76 @@ pub fn sibling_service(connection: &BrowserConnection, request: NavigationReques
         ("google", "chat.google.com") => "gchat",
         ("microsoft", "outlook.office.com") if url.path().starts_with("/mail/") => "outlook",
         ("microsoft", "teams.microsoft.com" | "teams.cloud.microsoft")
-            if url.path().starts_with("/l/chat/") || url.path().starts_with("/l/channel/") => "teams",
+            if url.path().starts_with("/l/chat/") || url.path().starts_with("/l/channel/") =>
+        {
+            "teams"
+        }
         _ => return None,
     };
     (product != connection.catalog_id).then(|| product.to_owned())
 }
 
 #[uniffi::export]
-pub fn decide_navigation(connection: Option<BrowserConnection>, request: NavigationRequest) -> NavigationRoute {
+pub fn decide_navigation(
+    connection: Option<BrowserConnection>,
+    request: NavigationRequest,
+) -> NavigationRoute {
     use NavigationRoute::*;
     let r = request;
     let clicked = r.method == "GET" && (r.activated || (r.gesture && !r.redirect));
     let Some(c) = connection.as_ref() else {
         let route = route_muse_navigation(r.destination.clone(), r.subframe, clicked);
-        if clicked && r.new_tab && route == InPane && https_product_url(&r.destination)
-            .is_some_and(|u| !authentication(&u) && u.host_str() == Some("muse.ai")) {
+        if clicked
+            && r.new_tab
+            && route == InPane
+            && https_product_url(&r.destination)
+                .is_some_and(|u| !authentication(&u) && u.host_str() == Some("muse.ai"))
+        {
             return External;
         }
         return route;
     };
-    let baseline = basic_route(&c.hosts, &r.destination, r.subframe, clicked);
-    if !clicked || baseline == Refuse { return baseline; }
-    let Ok(url) = Url::parse(&r.destination) else { return Refuse };
-    if !matches!(url.scheme(), "http" | "https") { return baseline; }
+    if !r.subframe && workspace_sign_in(c, &r.source, &r.destination, &r.method) {
+        return InPane;
+    }
+    let baseline = basic_route(
+        &c.hosts,
+        &r.destination,
+        r.subframe,
+        clicked,
+        secure_home(c),
+    );
+    if !clicked || baseline == Refuse {
+        return baseline;
+    }
+    let Ok(url) = Url::parse(&r.destination) else {
+        return Refuse;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return baseline;
+    }
     let internal = allowed(&url, &c.hosts);
-    if internal && authentication(&url) { return InPane; }
+    if internal && authentication(&url) {
+        return InPane;
+    }
     if r.subframe && !chat_file_source(c.catalog_id.clone(), r.source.clone()) {
         return baseline;
     }
-    if r.new_tab || document_link(&url) { return External; }
+    if r.new_tab || document_link(&url) {
+        return External;
+    }
     let same_origin = |raw: &str| Url::parse(raw).is_ok_and(|u| u.origin() == url.origin());
-    let service = same_origin(&c.start_url) || same_origin(&r.source)
+    let service = same_origin(&c.start_url)
+        || same_origin(&r.source)
         || (c.catalog_id == "slack" && url.host_str().is_some_and(|h| h.ends_with(".slack.com")))
         || (c.catalog_id == "teams" && url.host_str().is_some_and(teams_host))
         || allowed(&url, &c.extra_hosts);
     // A provider popup may need its opener and the original account context.
-    if internal && (service || r.popup) { InPane } else { External }
+    if internal && (service || r.popup) {
+        InPane
+    } else {
+        External
+    }
 }
 
 /// These main-frame hosts were observed in the signed Mac app during Muse sign-in.
@@ -343,7 +507,7 @@ pub fn route_muse_navigation(
     }) {
         return NavigationRoute::InPane;
     }
-    basic_route(&[], &destination, subframe, user_link)
+    basic_route(&[], &destination, subframe, user_link, true)
 }
 
 /// Keep the product's origin for storage, permissions and page customizations. Its
@@ -362,6 +526,26 @@ pub fn google_sign_in_entry(connection: &BrowserConnection, destination: String)
             "calendar",
             "cl",
             "https://calendar.google.com/calendar/r",
+        ),
+        // Signed-out homepage requests can redirect to apps.google.com or
+        // Workspace marketing. Keep the return URL fixed to the selected app.
+        "meet" => (
+            "https://meet.google.com/",
+            "meet",
+            "",
+            "https://meet.google.com/",
+        ),
+        "gchat" => (
+            "https://chat.google.com/",
+            "chat",
+            "",
+            "https://chat.google.com/",
+        ),
+        "gvoice" => (
+            "https://voice.google.com/",
+            "voice",
+            "",
+            "https://voice.google.com/",
         ),
         _ => return None,
     };
@@ -395,9 +579,11 @@ pub fn google_sign_in_entry(connection: &BrowserConnection, destination: String)
             return None;
         }
     }
+    if !service.is_empty() {
+        login.query_pairs_mut().append_pair("service", service);
+    }
     login
         .query_pairs_mut()
-        .append_pair("service", service)
         .append_pair("continue", continuation);
     Some(login.into())
 }
@@ -409,7 +595,20 @@ pub fn route_navigation(
     subframe: bool,
     user_link: bool,
 ) -> NavigationRoute {
-    basic_route(&connection.hosts, &destination, subframe, user_link)
+    basic_route(
+        &connection.hosts,
+        &destination,
+        subframe,
+        user_link,
+        secure_home(connection),
+    )
+}
+
+fn secure_home(connection: &BrowserConnection) -> bool {
+    connection
+        .start_url
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https:"))
 }
 
 fn basic_route(
@@ -417,6 +616,7 @@ fn basic_route(
     destination: &str,
     subframe: bool,
     user_link: bool,
+    https_only: bool,
 ) -> NavigationRoute {
     use NavigationRoute::*;
     let Ok(url) = Url::parse(destination) else {
@@ -427,7 +627,11 @@ fn basic_route(
         "https" | "http"
             if url.host().is_some() && url.username().is_empty() && url.password().is_none() =>
         {
-            if subframe || allowed(&url, hosts) {
+            // An HTTPS service must not silently downgrade its own sign-in or
+            // top-level document. Explicit HTTP custom sites remain supported.
+            if !subframe && https_only && url.scheme() == "http" && allowed(&url, hosts) {
+                Refuse
+            } else if subframe || allowed(&url, hosts) {
                 InPane
             } else if user_link {
                 External

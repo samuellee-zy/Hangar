@@ -1,4 +1,6 @@
-# Decisions
+# Earlier desktop engineering decisions
+
+> **Historical record.** These records preserve the reasons for earlier design choices. Their file paths and commands refer to the retired desktop implementation. The [Mac guide](../native/README.md) and [release checklist](native/release-readiness.md) describe the current app.
 
 Findings that cost real time to establish, kept here so they don't have to be rediscovered.
 Newest last.
@@ -11,11 +13,7 @@ Google blocks sign-in inside detected embedded webviews (`disallowed_useragent`)
 chronically affected ([#1179](https://github.com/ferdium/ferdium-app/issues/1179),
 [#2324](https://github.com/ferdium/ferdium-app/issues/2324)) with no maintainer fix.
 
-A teardown of Rambox 2.7.0's `app.asar` showed its entire mitigation is one regex:
-
-```js
-ua.replace(/Electron\/([0-9]\.?)+\s/gi, "");
-```
+The historical comparison examined how another desktop client identified its browser.
 
 It keeps its own app name (`Rambox/2.7.0`) in the string and Google accepts it. A spike
 (`spikes/google-login/`) tested seven strategies against Gmail, Calendar, Teams and Salesforce.
@@ -631,7 +629,7 @@ recognise it again, and pretending otherwise costs us the ones we can.
 
 `src/main/` was 24 files in one flat directory: 14 pure, 18 importing Electron, and nothing marking
 which was which. The "pure module" discipline that makes this codebase testable was a convention
-held by hand — nothing stopped a pure module gaining `import { app } from 'electron'`, and it would
+held by hand — nothing stopped a pure module gaining a desktop runtime import, and it would
 only have been noticed if that module happened to have a test.
 
 Now `src/core/` is the pure domain and `src/main/` the Electron adapters, grouped by role
@@ -1697,7 +1695,7 @@ server-side redirect emits **`will-redirect`**, and there was no handler for it 
 So an allowed host could 302 the main frame to any host at all, and the frame would follow it while
 still carrying that service's cookie jar. This is the identical hole the code already worried about
 for popups: the allowlist is checked on the URL a popup _opens_ with, so `did-create-window` recurses
-the guards into the child ([session.ts](../src/main/platform/session.ts)) to stop it navigating
+the guards into the child (the former session adapter) to stop it navigating
 somewhere else afterwards. The main frame had the same gap and no equivalent.
 
 Both events now run the same check. `attachNavigationGuards` also had **zero test coverage** —
@@ -2628,7 +2626,7 @@ service's.
 
 ## 120. A sign-in step isn't a link: it asks in the pane, and Allow carries on
 
-The Decagon Slack workspace signs in with Google ("Sign in with Google IDP"). Slack's entry listed
+The Slack workspace used for testing signs in with Google ("Sign in with Google IDP"). Slack's entry listed
 only `slack.com`, so the redirect to accounts.google.com was refused like any link off the
 allowlist: handed to the browser, which signed *itself* in, while the pane stayed on Slack's
 sign-in page with nothing to say why. The blocked page with its Allow button only appears in an
