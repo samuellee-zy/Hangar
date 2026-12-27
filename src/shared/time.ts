@@ -1,8 +1,3 @@
-/**
- * Time helpers the renderer and main both need — the tray and Settings offer the same "until
- * tomorrow", and they must agree on when that is.
- */
-
 export const HOUR_MS = 60 * 60 * 1000;
 
 /**

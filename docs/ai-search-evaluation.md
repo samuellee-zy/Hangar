@@ -1,4 +1,6 @@
-# Search evaluation before beta
+# Proposed search evaluation
+
+> **Historical record.** These scenarios describe an earlier assistant experiment. The [Mac guide](../native/README.md) and [release checklist](native/release-readiness.md) describe the current app.
 
 This is the remaining live quality gate, not a claim that fixture tests measure model quality. Use deliberately created Slack/Gmail test conversations and registered OAuth clients. Run each case through both supported runtimes with the same account scope; record runtime version, source IDs, latency, tool calls and failures without copying private messages into this repository. Ordinary CI uses no paid model calls.
 

@@ -8,7 +8,7 @@ import type { CatalogEntry, DomUnreadRule } from './types';
 
 // `gds.google.com` is the "keep your account secure" check partway through a sign-in. Google's
 // country account domains (accounts.google.co.uk, …) come with accounts.google.com: see
-// `isAllowedHost`.
+// the navigation policy in native/core/src/browser.rs.
 const GOOGLE_AUTH = ['accounts.google.com', 'accounts.youtube.com', 'myaccount.google.com', 'gds.google.com'];
 // A personal Microsoft account signs in through the live.com side rather than the AAD side, and
 // the flow steps through account/signup pages before it hands back. `msauth.net` and `msftauth.net`
@@ -39,9 +39,7 @@ const GITHUB_AUTH = ['github.com', 'github.githubassets.com'];
  * working in one service, which is harder to diagnose than the reverse — so this lists only chords
  * the service documents, and anything else is one checkbox away in Settings.
  *
- * `mod` is the placeholder for ⌘-or-Ctrl, expanded by `resolvePassthrough` in
- * `core/keyboard/keymap.ts` — a web app's own ⌘K becomes Ctrl+K on Linux exactly as ours does, and
- * this file is bundled into the renderer where `process.platform` doesn't exist to ask.
+ * The native workspace resolves `mod` to Command on macOS.
  */
 const QUICK_SWITCHER = ['mod+k'];
 
@@ -57,11 +55,11 @@ const QUICK_SWITCHER = ['mod+k'];
  * badge, and are deliberately left empty. **A selector nobody has watched a real page render is
  * worse than nothing**: when it matches nothing it is merely useless, but when it matches the wrong
  * node it is a phantom count that never clears and cannot be explained, which is the exact failure
- * the module docstring in core/notify/unread.ts exists to warn about. These sites also ship
+ * the fallback rules must avoid. These sites also ship
  * generated class names that turn over on their own schedule.
  *
  * So the two rules below are the ones with a *published* contract behind them, and everything else
- * is reachable through `ServiceInstance.unreadSelector` — a field for the person who can see the
+ * is reachable through the `unreadSelector` field — a field for the person who can see the
  * page, which is never going to be this file.
  */
 
@@ -152,14 +150,12 @@ const COMMS: CatalogEntry[] = [
       titlePattern: '^\\((\\d+)\\+?\\)',
       dom: [WHATSAPP_MESSAGES],
     },
-    // "WhatsApp works with Google Chrome 100+", at Chrome 150, until the `Hangar/…` token is gone.
     // Who's waiting: the chat list's rows, each with its name in a titled span and, when unread, a
     // badge whose aria-label says so ("3 unread messages"). Muted chats carry a muted icon. #119.
     conversations: [
       { row: '#pane-side [role="row"]', name: 'span[title][dir="auto"]', nameAttr: 'title', badge: 'span[aria-label*="unread" i]', muted: '[data-icon="muted"]' },
       { row: '#pane-side [role="listitem"]', name: 'span[title][dir="auto"]', nameAttr: 'title', badge: 'span[aria-label*="unread" i]', muted: '[data-icon="muted"]' },
     ],
-    plainUserAgent: true,
   },
   {
     id: 'signal', icon: 'signal', name: 'Signal', url: 'https://signal.org/',
@@ -194,10 +190,9 @@ const COMMS: CatalogEntry[] = [
   },
   {
     id: 'messenger', aliases: ['facebook'], icon: 'facebook-messenger', name: 'Messenger',
-    url: 'https://www.messenger.com/',
+    url: 'https://www.facebook.com/messages/',
     initials: 'Ms', color: '#0084FF', provider: 'facebook',
-    // facebook.com is the identity provider here, not a courtesy: messenger.com hands sign-in
-    // straight to it and comes back with the session.
+    // Existing Messenger links and Facebook's sign-in both belong in the same account.
     allowedHosts: ['messenger.com', 'www.messenger.com', 'facebook.com'],
     unread: { titlePattern: '^\\((\\d+)\\+?\\)' },
     // Unverified against the live page: the chat list's rows (links to /t/<thread>), unread ones
@@ -221,9 +216,8 @@ const COMMS: CatalogEntry[] = [
     // known here. Settings → Connections is where that one gets added.
     allowedHosts: ['element.io', 'app.element.io', 'matrix.org'],
   },
-  // --- Added in the Phase 7 catalog pass. None has a vendored icon yet: each shows its initials in
-  // --- the picker and captures its own favicon on first load (`captureFavicon`). `npm run icons`
-  // --- with a slug added here is how one gets a real logo.
+  // Entries without a bundled icon show initials in the Mac picker.
+  // To add a logo, declare an icon slug here and refresh it with `npm run icons`.
   {
     id: 'gmessages', name: 'Google Messages', url: 'https://messages.google.com/web/conversations',
     initials: 'Ms', color: '#1A73E8', provider: 'google',
@@ -256,7 +250,7 @@ const SOCIAL: CatalogEntry[] = [
     initials: 'X', color: '#111111', provider: 'x',
     // twitter.com still serves live redirects into x.com, so the old host is a navigation target
     // rather than history.
-    allowedHosts: ['x.com', 'twitter.com', ...GOOGLE_AUTH],
+    allowedHosts: ['x.com', 'twitter.com', 'appleid.apple.com', 'idmsa.apple.com', ...GOOGLE_AUTH],
   },
   {
     id: 'linkedin', icon: 'linkedin', name: 'LinkedIn', url: 'https://www.linkedin.com/feed/',
@@ -380,7 +374,8 @@ const WORK: CatalogEntry[] = [
     allowedHosts: ['bitbucket.org', ...ATLASSIAN_AUTH, ...GOOGLE_AUTH],
   },
   {
-    id: 'azuredevops', name: 'Azure DevOps', url: 'https://dev.azure.com/',
+    // The public root goes to azure.microsoft.com. Open the organization picker directly.
+    id: 'azuredevops', name: 'Azure DevOps', url: 'https://aex.dev.azure.com/me',
     initials: 'AD', color: '#0078D4', provider: 'microsoft',
     allowedHosts: ['dev.azure.com', 'visualstudio.com', ...MS_AUTH],
   },
@@ -487,7 +482,7 @@ const SUITES: CatalogEntry[] = [
   },
   {
     id: 'onedrive', icon: 'microsoft-onedrive', name: 'OneDrive',
-    url: 'https://onedrive.live.com/',
+    url: 'https://onedrive.live.com/login/',
     initials: 'OD', color: '#0078D4', provider: 'microsoft',
     allowedHosts: ['onedrive.live.com', 'onedrive.com', 'sharepoint.com', 'cloud.microsoft', ...MS_AUTH],
   },
@@ -535,9 +530,8 @@ const AI_NOTES: CatalogEntry[] = [
     id: 'copilot', icon: 'microsoft-copilot', name: 'Copilot',
     url: 'https://copilot.microsoft.com/',
     initials: 'Cp', color: '#0078D4', provider: 'microsoft',
-    // Consumer Copilot is on copilot.microsoft.com; the work one is served from cloud.microsoft,
-    // and which you get depends on the account, so both have to be here.
-    allowedHosts: ['copilot.microsoft.com', 'cloud.microsoft', ...MS_AUTH],
+    // Personal accounts can redirect to copilot.com. Work accounts use cloud.microsoft.
+    allowedHosts: ['copilot.microsoft.com', 'copilot.com', 'cloud.microsoft', ...MS_AUTH],
   },
   {
     id: 'perplexity', icon: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/',
@@ -579,33 +573,30 @@ export const catalog: CatalogEntry[] = [
     },
     icon: 'gmail',
     name: 'Gmail',
-    // Bare host, NOT /mail/u/0/ — same trap as Calendar. With no session at user index 0, Google
-    // serves the gmail.com *marketing* page ("AI-powered email for everyone") instead of a sign-in
-    // page, so the service looks broken rather than logged out. The bare host routes correctly
-    // whether or not a session exists. Applies to every Google property with a /u/<n>/ path.
+    // The native host resolves this product homepage to Google's account-aware entry URL.
     url: 'https://mail.google.com/',
     initials: 'Gm',
     color: '#EA4335',
-    allowedHosts: ['mail.google.com', 'contacts.google.com', ...GOOGLE_AUTH],
+    allowedHosts: ['mail.google.com', 'chat.google.com', 'contacts.google.com', ...GOOGLE_AUTH],
     provider: 'google',
   },
   {
     id: 'gcal',
     icon: 'google-calendar',
     name: 'Calendar',
-    // NOT /calendar/u/0/r — with no session at user index 0 Google redirects to its marketing
-    // page, which looks exactly like a login failure. Phase 0 lost an hour to this.
     url: 'https://calendar.google.com/',
     initials: 'Ca',
     color: '#4285F4',
-    allowedHosts: ['calendar.google.com', ...GOOGLE_AUTH],
+    // Signed-out desktop sessions can visit Google's Calendar landing page before sign-in.
+    allowedHosts: ['calendar.google.com', 'workspace.google.com', ...GOOGLE_AUTH],
     provider: 'google',
   },
   {
     id: 'gdrive',
     icon: 'google-drive',
     name: 'Drive',
-    url: 'https://drive.google.com/',
+    // The root redirects a signed-out session to a marketing site on www.google.com.
+    url: 'https://drive.google.com/drive/home',
     initials: 'Dr',
     color: '#0F9D58',
     allowedHosts: ['drive.google.com', 'docs.google.com', ...GOOGLE_AUTH],
@@ -748,9 +739,6 @@ export const catalog: CatalogEntry[] = [
     color: '#00A1E0',
     allowedHosts: ['salesforce.com', 'force.com', 'my.salesforce.com', 'lightning.force.com'],
     provider: 'salesforce',
-    // Phase 0: sid is a session cookie and the org invalidates it on browser close. Client-side
-    // promotion demonstrably does not help. Belongs on Tier 2 (connected app + refresh token).
-    sessionNotPersistable: true,
     unread: SALESFORCE_UNREAD,
   },
   ...COMMS,

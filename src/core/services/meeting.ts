@@ -1,15 +1,6 @@
 import type { MeetingControl, MeetingControlRule, MeetingRules, MeetingState } from '@shared/types';
 
-/**
- * Meeting controls in a service's page — Teams, Slack huddles, Meet — for the control socket (and
- * so a Stream Deck). The same split as unread (#90): the page-side probe only collects strings,
- * and everything that decides what they mean is here, where a test can reach it.
- *
- * The probe and the click run in an isolated world (main/features/meeting-bridge.ts), so the page's
- * own scripts can't see them or stand in for `document.querySelector`. What comes back is still
- * checked for shape, like anything else a page produces.
- */
-
+// The browser probe reads only the strings declared by the catalog. Validate each result here.
 export const MEETING_CONTROLS: readonly MeetingControl[] = ['mute', 'video', 'share', 'hand', 'leave'];
 
 /** What the probe found for one control: its label, and the attribute or child its rule asks about. */

@@ -1,37 +1,4 @@
-/**
- * Web Push policy — pure, so all of it is testable without a socket, a Firebase project, or a
- * service that feels like sending you a message today.
- *
- * ## Why this exists
- *
- * Hibernation currently means *going silent* on a service. The notification parity work in Phase
- * 3.1 forwards `window.Notification` from a loaded page, which is exactly nothing when the page
- * isn't loaded. Web Push is the only way a sleeping — or never-opened — service can still reach
- * you, and it's what makes hibernation a saving rather than a trade-off.
- *
- * ## How it works
- *
- * A site calls `pushManager.subscribe({applicationServerKey})` and gets back a `PushSubscription`
- * — an endpoint plus two keys. It POSTs that to its own servers. Later its server encrypts a
- * payload against those keys and POSTs it to the endpoint. The push service routes it to whoever
- * holds the matching registration.
- *
- * Hangar registers with FCM *on the site's behalf*, hands the site an FCM endpoint, and holds the
- * receiving socket in main. The site's server pushes; we decrypt in main and raise a native
- * notification. The page never needs to be open.
- *
- * ## The constraint that shapes everything here
- *
- * FCM web registration is gated on a **Firebase project** — `apiKey`, `appId` and `projectId` are
- * all required by `firebaseinstallations.googleapis.com`. Google decommissioned the older
- * sender-id-only subscribe path, so there is no way to register anonymously any more.
- *
- * Hangar can't ship a project of its own: the `apiKey` would sit in the repo, and every user's
- * pushes would route through one quota that anyone could get revoked. So the credentials are
- * **supplied by the user** — a free Firebase project takes a few minutes to create — and the
- * feature stays off until they are. See `docs/push.md`.
- */
-
+// Pure Web Push policy. The Mac app runs the payload extractor in JavaScriptCore.
 import type { MessageEnvelope } from '@core/push/types';
 
 /** The four values from a Firebase web app config. All required by the registration endpoint. */

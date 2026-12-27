@@ -1,23 +1,4 @@
-/**
- * Asking a service's own API how many unread it has, using the login you already gave it.
- *
- * **The gap this fills.** The two detection mechanisms in `unread.ts` both read a rendered page, so
- * both need a live `WebContentsView`. A hibernated service has none by definition — and hibernation
- * is the feature that makes a rail of twenty services affordable, so the services most likely to be
- * asleep are exactly the ones you most want a count for. Web Push covers this, but only for someone
- * who has stood up a Firebase project ([docs/push.md](../../../docs/push.md)), which is most of a
- * setup for something that should be a background GET.
- *
- * **Session-borrowed, not authenticated.** No tokens, no OAuth client, no secrets in the source:
- * the request goes out through the service's own Chromium partition, so it carries the cookies that
- * partition already holds. If you are signed in, so is the request; if you sign out, it starts
- * failing, which is the correct behaviour rather than something to handle. That is the whole design
- * — everything else here is the guard rails around it.
- *
- * **Rules are data, for the same reason DOM rules are.** A URL and a declarative extractor, run by
- * one tested function, rather than a fetch-and-parse script per service.
- */
-
+// Unread endpoint rules and response parsing for a sleeping service.
 import type { EndpointRule } from '../../shared/types';
 import { countFromBadgeText } from './unread';
 

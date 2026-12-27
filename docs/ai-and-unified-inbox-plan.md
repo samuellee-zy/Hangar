@@ -1,4 +1,6 @@
-# AI search and unified inbox implementation plan
+# AI search and unified inbox proposal
+
+> **Historical record.** This design predates the Mac rewrite. The current implementation is described in [Chats and message access](inbox.md). The [Mac guide](../native/README.md) and [release checklist](native/release-readiness.md) describe the current app.
 
 Research checked 18 October 2026. **Approved for implementation in two phases: unified inbox first, then AI search.** Git consolidation is tracked at the end of this document.
 
@@ -8,11 +10,11 @@ The revision also defines the [general connector framework](unified-dm-chat-plan
 
 ## Delivery status
 
-- **DM redesign in progress:** portable connector broker, Gmail migration, Slack DM history and the Chats UI are in the working tree, and the Slack-first pilot was installed locally. [Execution status and outstanding release gates](unified-dm-chat-plan.md#execution-status-and-remaining-gates). A publisher-owned Slack registration is configured. Following the user's explicit resumption of testing, the installed app's existing Decagon connection passed DM listing, conversation pagination, message reading and refresh checks. A fresh native sign-in was not independently observed. Groups, composition and WhatsApp/Messenger message adapters are not implemented.
+- **DM redesign in progress:** portable connector broker, Gmail migration, Slack DM history and the Chats UI are in the working tree, and the Slack-first pilot was installed locally. [Execution status and outstanding release gates](unified-dm-chat-plan.md#execution-status-and-remaining-gates). A publisher-owned Slack registration is configured. An existing Slack connection passed DM listing, conversation pagination, message reading and refresh checks. A fresh native sign-in was not independently observed. Groups, composition and WhatsApp/Messenger message adapters are not implemented.
 - **Git consolidation:** merged through [PR 30](https://github.com/samuellee-zy/Hangar/pull/30), preserving branch history.
 - **Phase 1 — unified inbox:** merged through [PR 31](https://github.com/samuellee-zy/Hangar/pull/31), with grouped read-only Slack/Gmail connectors, workspace/account scope, thread previews and limited other-app rows. [Setup and limitations](inbox.md).
 - **Phase 2 — AI search:** implemented in [PR 32](https://github.com/samuellee-zy/Hangar/pull/32) with isolated Codex and Claude Code adapters, native panel, account selection, streaming, citations, cancellation and follow-ups. Both pinned runtime protocols passed local synthetic inference/tool probes. [Setup and architecture](ai-search.md).
-- **Release dependencies:** fresh installed Slack native-callback verification, live older-history pagination and refresh-token lifecycle, WhatsApp/Messenger account pairing and message access, group chats and in-app text composition; the [20-case retrieval-quality evaluation](ai-search-evaluation.md) remains an AI beta gate. Personal Slack OAuth/read and installed Decagon read trials passed separately; fixture tests do not establish other providers' live access, model quality or production latency.
+- **Release dependencies:** fresh installed Slack native-callback verification, live older-history pagination and refresh-token lifecycle, WhatsApp/Messenger account pairing and message access, group chats and in-app text composition; the [20-case retrieval-quality evaluation](ai-search-evaluation.md) remains an AI beta gate. Slack OAuth and reads from an existing workspace passed in separate trials. Tests with simulated accounts cannot establish other providers’ live access, model quality or production latency.
 
 The research and scope choices below remain the design record. The shipped first pass uses bounded in-memory snapshots rather than persistent history sync, fixed resource budgets rather than an editable multi-step search plan, and plain-text answers with validated citation buttons. Claude Code is included after its tool-isolation probe passed; other optional rows remain deferred.
 
