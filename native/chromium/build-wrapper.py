@@ -16,11 +16,16 @@ for name, body in re.findall(r"set\((LIBCEF_\w*SRCS(?:_\w+)?)\s+([^)]*)\)", mani
     if name.endswith(("_WINDOWS", "_LINUX")):
         continue
     sources.extend(source_dir / p for p in body.split() if p.endswith((".cc", ".mm")))
-compiler = subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
+# Calling the compiler by absolute path skips xcrun's SDK selection. A clean
+# runner may have no SDKROOT and no libc++ headers outside the macOS SDK.
+compiler = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang++"], text=True).strip()
+sysroot = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+
+
 def compile_unit(source):
     obj = output / (source.stem + ".o")
     if not obj.exists() or obj.stat().st_mtime < source.stat().st_mtime:
-        subprocess.run([compiler, "-arch", "arm64", "-mmacosx-version-min=26.0", "-std=c++20",
+        subprocess.run([compiler, "-isysroot", sysroot, "-arch", "arm64", "-mmacosx-version-min=26.0", "-std=c++20",
                         "-DNDEBUG", "-DWRAPPING_CEF_SHARED", f"-DCEF_API_VERSION={api}",
                         "-fno-exceptions", "-fno-rtti", "-O1", "-I", str(sdk), "-c", str(source), "-o", str(obj)], check=True)
     return obj
