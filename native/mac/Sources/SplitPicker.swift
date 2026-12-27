@@ -39,6 +39,10 @@ struct SplitPicker: View {
     let state = profile.state
     let name = state.connections.first { $0.id == target.pane.serviceId }?.paneLabel ?? "Pane"
     let moving = state.panes.contains { $0.serviceId == service }
+    let selectedName = choices.first { $0.id == service }?.paneLabel ?? "connection"
+    let confirmTitle: LocalizedStringKey = moving ? "Move Pane" : "Open in Split View"
+    let verb = moving ? "Move" : "Open"
+    let confirmLabel = "\(verb) \(selectedName), \(edge.title.lowercased()) of \(name)"
     VStack(alignment: .leading, spacing: 12) {
       Text("Split View with " + name).font(WorkspaceStyle.titleFont).lineLimit(2)
       if choices.isEmpty {
@@ -88,22 +92,17 @@ struct SplitPicker: View {
             }
           }.frame(height: 110).background(WorkspaceStyle.divider)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(
-              "Destination for " + (choices.first { $0.id == service }?.paneLabel ?? "connection")
-            )
+            .accessibilityLabel("Destination for " + selectedName)
             .accessibilityValue(edge.title + " of " + name)
         }
       }
       HStack {
         Spacer()
         Button("Cancel") { lab.splitTarget = nil }.keyboardShortcut(.cancelAction)
-        Button(moving ? "Move Pane" : "Open in Split View", action: confirm)
+        Button(confirmTitle, action: confirm)
           .keyboardShortcut(.defaultAction).disabled(proposal == nil)
           .accessibilityIdentifier("confirm-split")
-          .accessibilityLabel(
-            (moving ? "Move " : "Open ")
-              + (choices.first { $0.id == service }?.paneLabel ?? "connection")
-              + ", " + edge.title.lowercased() + " of " + name)
+          .accessibilityLabel(confirmLabel)
       }
     }
     .padding(20).frame(width: 360).workspaceSheet()

@@ -555,6 +555,12 @@ import ScreenCaptureKit
     if let pane = lab.active { try await checkBack(pane) }
     try await choosePageAction("Open in Split View…", for: firstPane)
     try check(lab.splitTarget?.id == firstPane.id, "First split target")
+    guard let first = state.connections.first(where: { $0.id == firstPane.serviceId }),
+      let second = state.connections.first(where: { $0.id == "fixture-1" })
+    else { throw LabError("Missing split connections") }
+    let openLabel = try await control("confirm-split").label
+    try check(openLabel == "Open \(second.paneLabel), right of \(first.paneLabel)",
+      "Split must name both accounts and placement: " + openLabel)
     try await capture("picker", window: window)
     try await key(53, "\u{1b}")
     try check(lab.splitTarget == nil && state.panes == initial, "Escape changed layout")
@@ -578,6 +584,8 @@ import ScreenCaptureKit
     }
     try await key(42, "\\", [.command])
     try check(lab.splitTarget != nil, "Four-pane move picker")
+    let moveLabel = try await control("confirm-split").label
+    try check(moveLabel.hasPrefix("Move "), "Four panes should offer to move a pane: " + moveLabel)
     try await capture("capacity-picker", window: window)
     try await press("confirm-split")
     try check(state.panes.count == 4, "Move at capacity")
